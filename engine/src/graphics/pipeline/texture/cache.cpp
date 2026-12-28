@@ -79,6 +79,11 @@ REXCVAR_DEFINE_INT32(resolution_scale, 1, "GPU",
     .range(1, 8)
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
+REXCVAR_DEFINE_BOOL(scene_1080p, false, "GPU",
+                    "Draw the 1280x720 scene at 960x540, which a resolution_scale of 2 turns into "
+                    "1920x1080 (Vulkan only)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+
 REXCVAR_DEFINE_BOOL(pre_mask_resolve_l2_block, true, "GPU",
                     "Pre-mask scaled resolve L2 blocks to the write range before iterating");
 

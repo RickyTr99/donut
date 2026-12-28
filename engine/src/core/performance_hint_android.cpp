@@ -9,12 +9,15 @@
 #include <rex/platform/performance_hint.h>
 
 #include <dlfcn.h>
+#include <sched.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <fstream>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include <rex/cvar.h>
@@ -105,6 +108,34 @@ void AddPerformanceHintThread() {
     threads_changed = true;
   }
   registration.registered = true;
+}
+
+void KeepThreadOnFastestCores() {
+  cpu_set_t fastest;
+  CPU_ZERO(&fastest);
+  long best = 0;
+  const int cpu_count = int(sysconf(_SC_NPROCESSORS_CONF));
+  for (int cpu = 0; cpu < cpu_count && cpu < CPU_SETSIZE; ++cpu) {
+    long frequency = 0;
+    std::ifstream("/sys/devices/system/cpu/cpu" + std::to_string(cpu) +
+                  "/cpufreq/cpuinfo_max_freq") >>
+        frequency;
+    if (frequency > best) {
+      best = frequency;
+      CPU_ZERO(&fastest);
+    }
+    if (frequency && frequency == best) {
+      CPU_SET(cpu, &fastest);
+    }
+  }
+  // A single fastest core may be busy with something else, so the choice stays with Android there.
+  const int count = CPU_COUNT(&fastest);
+  if (count < 2 || count == cpu_count) {
+    return;
+  }
+  if (sched_setaffinity(0, sizeof(fastest), &fastest) == 0) {
+    REXLOG_INFO("Graphics thread kept on the {} fastest cores ({} MHz)", count, best / 1000);
+  }
 }
 
 void SetPerformanceHintActive(bool active) {

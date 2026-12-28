@@ -22,6 +22,8 @@ namespace rex::platform {
 #if REX_PLATFORM_ANDROID
 // Adds the calling thread to the threads the frame deadline depends on.
 void AddPerformanceHintThread();
+// Restricts the calling thread to the fastest group of cores, when that has several.
+void KeepThreadOnFastestCores();
 // Do not report work spanning an activity pause as one long, overloaded frame.
 void SetPerformanceHintActive(bool active);
 // Reports one frame: how long its work took, and the frame time it had.
@@ -29,6 +31,7 @@ void SetPerformanceHintActive(bool active);
 void ReportFrameWork(int64_t work_ns, int64_t target_ns);
 #else
 inline void AddPerformanceHintThread() {}
+inline void KeepThreadOnFastestCores() {}
 inline void SetPerformanceHintActive(bool) {}
 inline void ReportFrameWork(int64_t, int64_t) {}
 #endif

@@ -10955,7 +10955,9 @@ bool VulkanRenderTargetCache::PrepareNativeResolve(const draw_util::ResolveInfo&
   uint32_t y0 = resolve_info.rect_y0;
   uint32_t x1 = x0 + (uint32_t(resolve_info.coordinate_info.width_div_8)
                       << xenos::kResolveAlignmentPixelsLog2);
-  uint32_t y1 = y0 + (resolve_info.height_div_8 << xenos::kResolveAlignmentPixelsLog2);
+  uint32_t y1 = std::min(
+      y0 + (resolve_info.height_div_8 << xenos::kResolveAlignmentPixelsLog2),
+      resolve_info.rect_y1_exact);
   uint32_t source_scale_x = GetRenderTargetScaleX(source_key);
   uint32_t source_scale_y = GetRenderTargetScaleY(source_key);
   auto source_layout = draw_util::GetNativeResolveSourceLayout(

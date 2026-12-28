@@ -5,7 +5,11 @@
 namespace rex::ui {
 
 AndroidWindowedAppContext::AndroidWindowedAppContext()
-    : wake_event_(SDL_RegisterEvents(1)) {}
+    : wake_event_(SDL_RegisterEvents(1)) {
+  // SDL 3.5.0 wakes its own event wait with each poll sentinel it queues, which keeps the main
+  // loop spinning on a whole core (fixed in later SDL). The loop here doesn't need the sentinel.
+  SDL_SetHint(SDL_HINT_POLL_SENTINEL, "0");
+}
 
 void AndroidWindowedAppContext::NotifyUILoopOfPendingFunctions() {
   SDL_Event event{};

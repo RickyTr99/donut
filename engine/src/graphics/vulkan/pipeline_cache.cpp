@@ -1544,35 +1544,6 @@ void VulkanPipelineCache::EndSubmission() {
     pipeline_storage_file_flush_needed_ = false;
   }
 
-  if (!creation_threads_.empty()) {
-    bool startup_loading = false;
-    {
-      std::lock_guard<std::mutex> lock(creation_request_lock_);
-      startup_loading = startup_loading_;
-    }
-    if (startup_loading) {
-      creation_request_cond_.notify_one();
-    } else {
-      // Help worker threads on the processor thread to reduce warm-up latency.
-      CreateQueuedPipelinesOnProcessorThread();
-      bool await_creation_completion_event;
-      {
-        std::lock_guard<std::mutex> lock(creation_request_lock_);
-        // The queue is empty because of CreateQueuedPipelinesOnProcessorThread,
-        // only check in-flight creation by worker threads.
-        await_creation_completion_event = creation_threads_busy_ != 0;
-        if (await_creation_completion_event) {
-          creation_completion_event_->Reset();
-          creation_completion_set_event_ = true;
-        }
-      }
-      if (await_creation_completion_event) {
-        creation_request_cond_.notify_one();
-        rex::thread::Wait(creation_completion_event_.get(), false);
-      }
-    }
-  }
-
   ProcessDeferredPipelineDestructions(false);
 }
 
@@ -1672,15 +1643,7 @@ void VulkanPipelineCache::Shutdown() {
   }
   WriteShaderInventory();
   WritePipelineInventory();
-  if (vk_pipeline_cache_ != VK_NULL_HANDLE) {
-    const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
-    const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
-    SaveDriverPipelineCache();
-    dfn.vkDestroyPipelineCache(vulkan_device->device(), vk_pipeline_cache_, nullptr);
-    vk_pipeline_cache_ = VK_NULL_HANDLE;
-  }
-
-  // Shut down creation threads before destroying any pipelines they may touch.
+  // Shut down creation threads before destroying the driver cache and pipelines they use.
   if (!creation_threads_.empty()) {
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
@@ -1701,6 +1664,13 @@ void VulkanPipelineCache::Shutdown() {
     startup_loading_ = false;
     creation_completion_set_event_ = false;
     creation_threads_shutdown_from_ = SIZE_MAX;
+  }
+  if (vk_pipeline_cache_ != VK_NULL_HANDLE) {
+    const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+    const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
+    SaveDriverPipelineCache();
+    dfn.vkDestroyPipelineCache(vulkan_device->device(), vk_pipeline_cache_, nullptr);
+    vk_pipeline_cache_ = VK_NULL_HANDLE;
   }
   creation_completion_event_.reset();
 
@@ -2474,10 +2444,14 @@ bool VulkanPipelineCache::ConfigurePipeline(
     }
   }
 
+  // Only depth-tested geometry is created in the background: such a draw is left out until its
+  // pipeline is ready. Leaving out a full-screen or interface draw would show as a flash, so those
+  // are still created right away.
   bool use_async = REXCVAR_GET(async_shader_compilation) && !creation_threads_.empty() &&
-                   pixel_shader && placeholder_pixel_shader_ != VK_NULL_HANDLE &&
+                   normalized_depth_control.z_enable &&
+                   normalized_depth_control.zfunc != xenos::CompareFunction::kAlways &&
                    !vertex_shader->shader().memexport_eM_written() &&
-                   !pixel_shader->shader().memexport_eM_written();
+                   !(pixel_shader && pixel_shader->shader().memexport_eM_written());
   uint8_t async_priority = pipeline_util::kPriorityLowest;
   if (use_async) {
     uint32_t bound_rts =
@@ -2494,6 +2468,16 @@ bool VulkanPipelineCache::ConfigurePipeline(
   if (it != pipelines_.end()) {
     PROFILE_PIPELINE_CACHE_HIT();
     VkPipeline found_pipeline = it->second.pipeline.load(std::memory_order_acquire);
+    if (found_pipeline == VK_NULL_HANDLE &&
+        it->second.is_placeholder.load(std::memory_order_acquire)) {
+      // Still being created in the background, the caller leaves the draw out.
+      pipeline_out = VK_NULL_HANDLE;
+      pipeline_layout_out = nullptr;
+      if (pipeline_handle_out) {
+        *pipeline_handle_out = &it->second;
+      }
+      return true;
+    }
     if (found_pipeline == VK_NULL_HANDLE) {
       PipelineCreationArguments creation_arguments;
       if (!TryGetPipelineCreationArgumentsForDescription(description, &*it, creation_arguments) ||
@@ -2526,21 +2510,13 @@ bool VulkanPipelineCache::ConfigurePipeline(
   bool queued_async_creation = false;
   if (use_async) {
     creation_arguments_real.priority = async_priority;
-    PipelineCreationArguments creation_arguments_placeholder;
-    if (TryGetPipelineCreationArgumentsForDescription(description, &pipeline,
-                                                      creation_arguments_placeholder, true)) {
-      pipeline.second.is_placeholder.store(true, std::memory_order_release);
-      if (EnsurePipelineCreated(creation_arguments_placeholder, placeholder_pixel_shader_)) {
-        {
-          std::lock_guard<std::mutex> lock(creation_request_lock_);
-          creation_queue_.push(creation_arguments_real);
-        }
-        creation_request_cond_.notify_one();
-        queued_async_creation = true;
-      } else {
-        pipeline.second.is_placeholder.store(false, std::memory_order_release);
-      }
+    pipeline.second.is_placeholder.store(true, std::memory_order_release);
+    {
+      std::lock_guard<std::mutex> lock(creation_request_lock_);
+      creation_queue_.push(creation_arguments_real);
     }
+    creation_request_cond_.notify_one();
+    queued_async_creation = true;
   }
 
   if (!queued_async_creation && !EnsurePipelineCreated(creation_arguments_real)) {
@@ -2569,7 +2545,8 @@ bool VulkanPipelineCache::ConfigurePipeline(
   if (pipeline_handle_out) {
     *pipeline_handle_out = &pipeline.second;
   }
-  return pipeline_out != VK_NULL_HANDLE && pipeline_layout_out != nullptr;
+  return queued_async_creation ||
+         (pipeline_out != VK_NULL_HANDLE && pipeline_layout_out != nullptr);
 }
 
 bool VulkanPipelineCache::IsCreatingPipelines() const {
@@ -2592,11 +2569,12 @@ void VulkanPipelineCache::GetPipelineAndLayoutByHandle(
     return;
   }
   const auto* pipeline = reinterpret_cast<const Pipeline*>(handle);
-  pipeline_out = pipeline->pipeline.load(std::memory_order_acquire);
-  pipeline_layout_out = pipeline->pipeline_layout.load(std::memory_order_acquire);
+  // The flag is cleared after the pipeline is stored, so it must be read first.
   if (is_placeholder_out) {
     *is_placeholder_out = pipeline->is_placeholder.load(std::memory_order_acquire);
   }
+  pipeline_out = pipeline->pipeline.load(std::memory_order_acquire);
+  pipeline_layout_out = pipeline->pipeline_layout.load(std::memory_order_acquire);
 }
 
 VkPipeline VulkanPipelineCache::GetVertexMemExportComputePipeline(VulkanShader& shader,
@@ -5245,34 +5223,6 @@ void VulkanPipelineCache::CreationThread(size_t thread_index) {
     {
       std::lock_guard<std::mutex> lock(creation_request_lock_);
       --creation_threads_busy_;
-    }
-  }
-}
-
-void VulkanPipelineCache::CreateQueuedPipelinesOnProcessorThread() {
-  assert_false(creation_threads_.empty());
-  while (true) {
-    PipelineCreationArguments creation_arguments;
-    {
-      std::lock_guard<std::mutex> lock(creation_request_lock_);
-      if (creation_queue_.empty()) {
-        break;
-      }
-      creation_arguments = creation_queue_.top();
-      creation_queue_.pop();
-    }
-    bool created = EnsurePipelineCreated(creation_arguments);
-    if (!created) {
-      bool has_placeholder =
-          creation_arguments.pipeline->second.is_placeholder.load(std::memory_order_acquire);
-      VkPipeline pipeline =
-          creation_arguments.pipeline->second.pipeline.load(std::memory_order_acquire);
-      if (has_placeholder && pipeline != VK_NULL_HANDLE) {
-        creation_arguments.pipeline->second.is_placeholder.store(false, std::memory_order_release);
-      } else {
-        creation_arguments.pipeline->second.pipeline.store(VK_NULL_HANDLE,
-                                                           std::memory_order_release);
-      }
     }
   }
 }

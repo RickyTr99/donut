@@ -845,6 +845,7 @@ void CommandProcessor::WorkerThreadMain() {
   }
   // Frames wait for the commands this thread processes.
   rex::platform::AddPerformanceHintThread();
+  rex::platform::KeepThreadOnFastestCores();
 
   while (worker_running_) {
     while (!pending_fns_.empty()) {

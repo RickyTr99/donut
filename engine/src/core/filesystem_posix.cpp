@@ -95,7 +95,13 @@ std::filesystem::path GetLegacyUserFolder() {
 }
 
 FILE* OpenFile(const std::filesystem::path& path, const std::string_view mode) {
-  return fopen(path.c_str(), std::string(mode).c_str());
+  FILE* file = fopen(path.c_str(), std::string(mode).c_str());
+  // Bionic starts "a+" streams at the end of the file, glibc and Windows at the
+  // beginning. Callers read the existing contents first.
+  if (file && mode.starts_with('a') && mode.find('+') != std::string_view::npos) {
+    rewind(file);
+  }
+  return file;
 }
 
 bool Seek(FILE* file, int64_t offset, int origin) {

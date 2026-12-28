@@ -169,7 +169,7 @@ REXCVAR_DEFINE_BOOL(vulkan_readback_memexport, false, "GPU/Vulkan",
 REXCVAR_DEFINE_INT32(gpu_memexport_readback_max_mb, 16, "GPU/Vulkan",
                      "Maximum total memexport readback size per draw, in MB (0 = unlimited).");
 
-REXCVAR_DEFINE_BOOL(vulkan_async_skip_incomplete_frames, true, "GPU/Vulkan",
+REXCVAR_DEFINE_BOOL(vulkan_async_skip_incomplete_frames, false, "GPU/Vulkan",
                     "When async shader compilation is enabled, skip presenting frames that "
                     "used placeholder pipelines to avoid visible flashing")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
@@ -229,6 +229,19 @@ struct VulkanCommandProcessor::NativeVertexCache {
       device->functions().vkDestroyDescriptorPool(device->device(), descriptor_pool, nullptr);
     }
   }
+  // Prepares an emptied cache the GPU no longer uses for new entries, keeping
+  // its memory.
+  bool Recycle(uint64_t completed_frame) {
+    if (device->functions().vkResetDescriptorPool(device->device(), descriptor_pool, 0) !=
+        VK_SUCCESS) {
+      return false;
+    }
+    pool->Reclaim(completed_frame);
+    std::fill(slots.begin(), slots.end(), Slot());
+    bytes = 0;
+    descriptor_sets = 0;
+    return true;
+  }
   // Calls fn(entry) for the entries under key until it returns true.
   template <typename Fn>
   Entry* Find(uint64_t key, Fn&& fn) {
@@ -267,6 +280,11 @@ struct VulkanCommandProcessor::NativeVertexCache {
   uint64_t bytes = 0;
   // Sets taken from descriptor_pool (entries and settled versions).
   uint32_t descriptor_sets = 0;
+  // Work done in migration_frame to move entries here from the previous cache.
+  static constexpr uint32_t kMaxMigrationPerFrame = 256 << 10;
+  static constexpr uint32_t kMigrationEntryCost = 16 << 10;
+  uint64_t migration_frame = 0;
+  uint32_t migration_cost = 0;
 };
 
 // Host ticks spent building submission command buffers from the deferred
@@ -1280,6 +1298,11 @@ bool VulkanCommandProcessor::SetupContext() {
         "The requested draw resolution scale is not supported by the "
         "emulator, reducing to {}x{}",
         draw_resolution_scale_x, draw_resolution_scale_y);
+  }
+  scene_scale_enabled_ = REXCVAR_GET(scene_1080p) && draw_resolution_scale_x == 2 &&
+                         draw_resolution_scale_y == 2;
+  if (scene_scale_enabled_) {
+    REXGPU_INFO("[scene-1080p] on: the 1280x720 scene is drawn at 1920x1080");
   }
   if (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) {
     REXGPU_WARN(
@@ -2439,6 +2462,8 @@ void VulkanCommandProcessor::ShutdownContext() {
 
   // Cancel native buffer watches while their shared memory owner is alive.
   native_vertex_cache_.reset();
+  native_vertex_cache_previous_.reset();
+  native_vertex_cache_spare_.reset();
   native_vertex_caches_retired_.clear();
   write_tracker_.reset();
   shared_memory_.reset();
@@ -2705,8 +2730,137 @@ void VulkanCommandProcessor::OnGammaRampPWLValueWritten() {
   gamma_ramp_pwl_current_frame_ = UINT32_MAX;
 }
 
+// scene_1080p: the engine only scales by whole numbers, so 1080p is reached by
+// drawing the game's 1280x720 surfaces at 960x540 and scaling those by 2. The
+// registers are changed for the duration of one draw or resolve; surfaces of
+// other sizes (shadow maps, half-size effects) are left alone.
+bool VulkanCommandProcessor::BeginSceneScale() {
+  constexpr uint32_t kScenePitch = 1280;
+  if (!scene_scale_enabled_) {
+    return false;
+  }
+  RegisterFile& regs = *register_file_;
+  auto surface_info = regs.Get<reg::RB_SURFACE_INFO>();
+  const bool copying = regs.Get<reg::RB_MODECONTROL>().edram_mode == xenos::EdramMode::kCopy;
+  const uint32_t copy_page = (regs[XE_GPU_REG_RB_COPY_DEST_BASE] >> 12) & 0x1FFFF;
+  if (surface_info.surface_pitch != kScenePitch) {
+    if (copying && scene_textures_.erase(copy_page)) {
+      ++scene_textures_version_;
+    }
+    return false;
+  }
+  for (size_t i = 0; i < kSceneRegisters.size(); ++i) {
+    scene_saved_registers_[i] = regs[kSceneRegisters[i]];
+  }
+  auto put = [&regs](uint32_t index, auto value) {
+    static_assert(sizeof(value) == sizeof(uint32_t));
+    std::memcpy(&regs.values[index], &value, sizeof(value));
+  };
+
+  surface_info.surface_pitch = kScenePitch * 3 / 4;
+  put(XE_GPU_REG_RB_SURFACE_INFO, surface_info);
+
+  // The whole transformation to pixels is scaled, including the half-pixel and
+  // window offsets GetHostViewportInfo adds afterwards.
+  const auto window_offset = regs.Get<reg::PA_SC_WINDOW_OFFSET>();
+  auto new_window_offset = window_offset;
+  new_window_offset.window_x_offset = window_offset.window_x_offset * 3 / 4;
+  new_window_offset.window_y_offset = window_offset.window_y_offset * 3 / 4;
+  put(XE_GPU_REG_PA_SC_WINDOW_OFFSET, new_window_offset);
+  const bool vertex_window_offset =
+      regs.Get<reg::PA_SU_SC_MODE_CNTL>().vtx_window_offset_enable != 0;
+  const float half_pixel =
+      REXCVAR_GET(half_pixel_offset) &&
+              regs.Get<reg::PA_SU_VTX_CNTL>().pix_center == xenos::PixelCenter::kD3DZero
+          ? 0.5f
+          : 0.0f;
+  auto vte = regs.Get<reg::PA_CL_VTE_CNTL>();
+  auto scale_axis = [&](uint32_t scale_index, uint32_t offset_index, bool has_scale,
+                        bool has_offset, int32_t window, int32_t new_window) {
+    const float added = half_pixel + (vertex_window_offset ? float(window) : 0.0f);
+    const float new_added = half_pixel + (vertex_window_offset ? float(new_window) : 0.0f);
+    put(scale_index, (has_scale ? regs.Get<float>(scale_index) : 1.0f) * 0.75f);
+    put(offset_index,
+        ((has_offset ? regs.Get<float>(offset_index) : 0.0f) + added) * 0.75f - new_added);
+  };
+  scale_axis(XE_GPU_REG_PA_CL_VPORT_XSCALE, XE_GPU_REG_PA_CL_VPORT_XOFFSET, vte.vport_x_scale_ena,
+             vte.vport_x_offset_ena, window_offset.window_x_offset,
+             new_window_offset.window_x_offset);
+  scale_axis(XE_GPU_REG_PA_CL_VPORT_YSCALE, XE_GPU_REG_PA_CL_VPORT_YOFFSET, vte.vport_y_scale_ena,
+             vte.vport_y_offset_ena, window_offset.window_y_offset,
+             new_window_offset.window_y_offset);
+  vte.vport_x_scale_ena = vte.vport_x_offset_ena = 1;
+  vte.vport_y_scale_ena = vte.vport_y_offset_ena = 1;
+  put(XE_GPU_REG_PA_CL_VTE_CNTL, vte);
+
+  auto window_tl = regs.Get<reg::PA_SC_WINDOW_SCISSOR_TL>();
+  window_tl.tl_x = window_tl.tl_x * 3 / 4;
+  window_tl.tl_y = window_tl.tl_y * 3 / 4;
+  put(XE_GPU_REG_PA_SC_WINDOW_SCISSOR_TL, window_tl);
+  auto window_br = regs.Get<reg::PA_SC_WINDOW_SCISSOR_BR>();
+  window_br.br_x = (window_br.br_x * 3 + 3) / 4;
+  window_br.br_y = (window_br.br_y * 3 + 3) / 4;
+  put(XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR, window_br);
+
+  if (copying) {
+    auto dest_pitch = regs.Get<reg::RB_COPY_DEST_PITCH>();
+    const SceneTexture texture = {
+        dest_pitch.copy_dest_pitch,
+        FormatInfo::Get(xenos::TextureFormat(
+                            regs.Get<reg::RB_COPY_DEST_INFO>().copy_dest_format))
+            ->bits_per_pixel};
+    auto [found, added] = scene_textures_.try_emplace(copy_page, texture);
+    if (added || found->second != texture) {
+      found->second = texture;
+      ++scene_textures_version_;
+      if (scene_textures_version_ < 64) {
+        REXGPU_INFO("[scene-1080p] resolve to {:08X}, {}x{}, {} bpp", copy_page << 12,
+                    uint32_t(dest_pitch.copy_dest_pitch), uint32_t(dest_pitch.copy_dest_height),
+                    texture.bits_per_pixel);
+      }
+    }
+    dest_pitch.copy_dest_pitch = rex::align(uint32_t(dest_pitch.copy_dest_pitch) * 3 / 4, 32u);
+    dest_pitch.copy_dest_height = dest_pitch.copy_dest_height * 3 / 4;
+    put(XE_GPU_REG_RB_COPY_DEST_PITCH, dest_pitch);
+  }
+  draw_util::scene_scaled = true;
+  return true;
+}
+
+void VulkanCommandProcessor::EndSceneScale() {
+  for (size_t i = 0; i < kSceneRegisters.size(); ++i) {
+    register_file_->values[kSceneRegisters[i]] = scene_saved_registers_[i];
+  }
+  draw_util::scene_scaled = false;
+}
+
+bool VulkanCommandProcessor::ScaleSceneTexture(uint32_t slot) {
+  auto fetch = register_file_->GetTextureFetch(slot);
+  if (fetch.type != xenos::FetchConstantType::kTexture) {
+    return false;
+  }
+  const auto found = scene_textures_.find(fetch.base_address & 0x1FFFF);
+  if (found == scene_textures_.end() || uint32_t(fetch.pitch) << 5 != found->second.pitch ||
+      FormatInfo::Get(fetch.format)->bits_per_pixel != found->second.bits_per_pixel) {
+    return false;
+  }
+  // Written back for good: the pitch no longer matches, so it is scaled once,
+  // and the game writes all of a constant when it binds another texture.
+  fetch.pitch = rex::align(found->second.pitch * 3 / 4, 32u) >> 5;
+  fetch.size_2d.width = (fetch.size_2d.width + 1) * 3 / 4 - 1;
+  fetch.size_2d.height = (fetch.size_2d.height + 1) * 3 / 4 - 1;
+  const uint32_t first = XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0 + slot * 6;
+  WriteRegister(first, fetch.dword_0);
+  WriteRegister(first + 2, fetch.dword_2);
+  return true;
+}
+
 void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
                                        uint32_t frontbuffer_height) {
+  if (scene_scale_enabled_ && ScaleSceneTexture(0)) {
+    frontbuffer_width = frontbuffer_width * 3 / 4;
+    frontbuffer_height = frontbuffer_height * 3 / 4;
+  }
   NativeGpuDiagnostics::RouteScope route(&native_gpu_diagnostics_,
                                          NativeGpuDiagnostics::RouteSystem::kHostPresentation);
   route.Native();
@@ -4378,14 +4532,30 @@ VkDescriptorSet VulkanCommandProcessor::TryCachedNativeVertexStreams(
   uint64_t key = XXH3_64bits(ranges, range_count * sizeof(NativeVertexRange));
   CountNativeSnapshot(kNativeSnapshotLookups);
   if (native_vertex_cache_) {
-    NativeVertexCache::Entry* found =
-        native_vertex_cache_->Find(key, [&](const NativeVertexCache::Entry& entry) {
-          return entry.ranges.size() == range_count && entry.bytes.size() == snapshot_size &&
-                 (!range_count ||
-                  draw_util::BytesEqual(entry.ranges.data(), ranges,
-                                        range_count * sizeof(NativeVertexRange)));
-        });
-    if (found) {
+    auto matches = [&](const NativeVertexCache::Entry& entry) {
+      return entry.ranges.size() == range_count && entry.bytes.size() == snapshot_size &&
+             (!range_count || draw_util::BytesEqual(entry.ranges.data(), ranges,
+                                                    range_count * sizeof(NativeVertexRange)));
+    };
+    NativeVertexCache::Entry* found = native_vertex_cache_->Find(key, matches);
+    bool migrate = false;
+    if (!found && native_vertex_cache_previous_) {
+      found = native_vertex_cache_previous_->Find(key, matches);
+      if (found) {
+        // Recreate it in the current cache, within a limit per frame: doing it
+        // for everything in view at once made that frame late.
+        NativeVertexCache& cache = *native_vertex_cache_;
+        if (cache.migration_frame != frame_current_) {
+          cache.migration_frame = frame_current_;
+          cache.migration_cost = 0;
+        }
+        migrate = cache.migration_cost < NativeVertexCache::kMaxMigrationPerFrame;
+        if (migrate) {
+          cache.migration_cost += snapshot_size + NativeVertexCache::kMigrationEntryCost;
+        }
+      }
+    }
+    if (found && !migrate) {
       NativeVertexCache::Entry& entry = *found;
       bool refresh = REXCVAR_GET(native_vertex_cache_refresh);
       bool refreshed_current = refresh && entry.refreshed_descriptor != VK_NULL_HANDLE &&
@@ -4596,7 +4766,7 @@ VkDescriptorSet VulkanCommandProcessor::TryCachedNativeVertexStreams(
       native_vertex_seen_.resize(size_t(1) << 13);
     }
     uint64_t& seen = native_vertex_seen_[size_t(key) & (native_vertex_seen_.size() - 1)];
-    if (seen != key) {
+    if (seen != key && !migrate) {
       seen = key;
       return VK_NULL_HANDLE;
     }
@@ -4605,8 +4775,16 @@ VkDescriptorSet VulkanCommandProcessor::TryCachedNativeVertexStreams(
     if (native_vertex_cache_->bytes + snapshot_size > byte_limit ||
         native_vertex_cache_->entries.size() >= NativeVertexCache::kMaxEntries ||
         native_vertex_cache_->descriptor_sets >= NativeVertexCache::kMaxEntries) {
+      REXGPU_INFO("[native-vertex-cache] full at frame {}: {} entries, {} descriptor sets, {} KiB",
+                  frame_current_, native_vertex_cache_->entries.size(),
+                  native_vertex_cache_->descriptor_sets, native_vertex_cache_->bytes >> 10);
       native_vertex_cache_->pool->FlushWrites();
-      native_vertex_caches_retired_.emplace_back(frame_current_, std::move(native_vertex_cache_));
+      if (native_vertex_cache_previous_) {
+        native_vertex_caches_retired_.emplace_back(frame_current_,
+                                                   std::move(native_vertex_cache_previous_));
+      }
+      native_vertex_cache_previous_ = std::move(native_vertex_cache_);
+      native_vertex_cache_ = std::move(native_vertex_cache_spare_);
     }
   }
   const auto* device = GetVulkanDevice();
@@ -5122,6 +5300,27 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
   SCOPE_profile_cpu_f("gpu");
 #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
 
+  struct SceneScaleScope {
+    explicit SceneScaleScope(VulkanCommandProcessor& processor)
+        : processor(processor), active(processor.BeginSceneScale()) {}
+    ~SceneScaleScope() {
+      if (active) {
+        processor.EndSceneScale();
+      }
+    }
+    VulkanCommandProcessor& processor;
+    bool active;
+  } scene_scale(*this);
+  if (!scene_textures_.empty() &&
+      (scene_textures_checked_version_ != scene_textures_version_ ||
+       !(current_constant_buffers_up_to_date_ &
+         (UINT32_C(1) << SpirvShaderTranslator::kConstantBufferFetch)))) {
+    scene_textures_checked_version_ = scene_textures_version_;
+    for (uint32_t slot = 0; slot < xenos::kTextureFetchConstantCount; ++slot) {
+      ScaleSceneTexture(slot);
+    }
+  }
+
   const RegisterFile& regs = *register_file_;
   (void)index_buffer_info;
   auto draw_fail = [&](const char* stage) {
@@ -5270,6 +5469,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t 
                                                              regs.Get<reg::SQ_CONTEXT_MISC>(),
                                                              ps_param_gen_pos))
                    : 0;
+
+  if (scene_scale.active && ps_param_gen_pos != UINT32_MAX) {
+    static std::unordered_set<uint64_t> logged;
+    if (logged.size() < 32 && logged.insert(pixel_shader->ucode_data_hash()).second) {
+      REXGPU_WARN("[scene-1080p] pixel shader {:016X} reads the pixel position (at 3/4 size)",
+                  pixel_shader->ucode_data_hash());
+    }
+  }
 
   PrimitiveProcessor::ProcessingResult primitive_processing_result;
   SpirvShaderTranslator::Modification vertex_shader_modification;
@@ -7123,7 +7330,7 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_su
 }
 
 bool VulkanCommandProcessor::CanEndSubmissionImmediately() const {
-  return !submission_open_ || (!scratch_buffer_used_ && !pipeline_cache_->IsCreatingPipelines());
+  return !submission_open_ || !scratch_buffer_used_;
 }
 
 bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
@@ -7232,9 +7439,24 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
     // presenting.
     uniform_buffer_pool_->Reclaim(frame_completed_);
     native_vertex_buffer_pool_->Reclaim(frame_completed_);
-    while (!native_vertex_caches_retired_.empty() &&
+    // Normally one is retired at a time. Empty it over several frames, as doing
+    // it at once takes milliseconds, then keep its memory for the next cache.
+    while (native_vertex_caches_retired_.size() > 1 &&
            native_vertex_caches_retired_.front().first <= frame_completed_) {
       native_vertex_caches_retired_.pop_front();
+    }
+    if (!native_vertex_caches_retired_.empty() &&
+        native_vertex_caches_retired_.front().first <= frame_completed_) {
+      auto& retired = native_vertex_caches_retired_.front().second;
+      for (uint32_t i = 0; i < 64 && !retired->entries.empty(); ++i) {
+        retired->entries.pop_back();
+      }
+      if (retired->entries.empty()) {
+        if (retired->Recycle(frame_completed_)) {
+          native_vertex_cache_spare_ = std::move(retired);
+        }
+        native_vertex_caches_retired_.pop_front();
+      }
     }
     for (auto& entry : native_texture_buffer_pools_) {
       entry.second->Reclaim(frame_completed_);
@@ -7570,6 +7792,8 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
       uniform_buffer_pool_->ClearCache();
       native_vertex_buffer_pool_->ClearCache();
       native_vertex_cache_.reset();
+      native_vertex_cache_previous_.reset();
+      native_vertex_cache_spare_.reset();
       native_vertex_caches_retired_.clear();
       native_texture_buffer_pools_.clear();
 

@@ -365,6 +365,10 @@ class VulkanCommandProcessor : public CommandProcessor {
                  IndexBufferInfo* index_buffer_info, bool major_mode_explicit) override;
   bool IssueCopy() override;
 
+  bool BeginSceneScale();
+  void EndSceneScale();
+  bool ScaleSceneTexture(uint32_t slot);
+
   void InitializeTrace() override;
 
  private:
@@ -716,6 +720,11 @@ class VulkanCommandProcessor : public CommandProcessor {
   std::unique_ptr<ui::vulkan::VulkanUploadBufferPool> uniform_buffer_pool_;
   std::unique_ptr<ui::vulkan::VulkanUploadBufferPool> native_vertex_buffer_pool_;
   std::unique_ptr<NativeVertexCache> native_vertex_cache_;
+  // The cache that filled up before the current one. Still used for lookups
+  // while its entries move over a few per frame.
+  std::unique_ptr<NativeVertexCache> native_vertex_cache_previous_;
+  // An emptied cache whose memory the next one reuses.
+  std::unique_ptr<NativeVertexCache> native_vertex_cache_spare_;
   // Large cached vertex streams skip their comparison while their memory has
   // not been written (null where write tracking is unavailable).
   std::unique_ptr<GuestWriteTracker> write_tracker_;
@@ -1033,6 +1042,26 @@ class VulkanCommandProcessor : public CommandProcessor {
   VkDescriptorBufferInfo native_memexport_buffer_ = {};
   uint32_t native_memexport_base_ = 0;
   uint32_t native_vertex_index_address_ = UINT32_MAX;
+
+  // scene_1080p, see BeginSceneScale.
+  static constexpr std::array kSceneRegisters = {
+      XE_GPU_REG_RB_SURFACE_INFO,         XE_GPU_REG_PA_SC_WINDOW_OFFSET,
+      XE_GPU_REG_PA_CL_VPORT_XSCALE,      XE_GPU_REG_PA_CL_VPORT_XOFFSET,
+      XE_GPU_REG_PA_CL_VPORT_YSCALE,      XE_GPU_REG_PA_CL_VPORT_YOFFSET,
+      XE_GPU_REG_PA_CL_VTE_CNTL,          XE_GPU_REG_PA_SC_WINDOW_SCISSOR_TL,
+      XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR, XE_GPU_REG_RB_COPY_DEST_PITCH,
+  };
+  struct SceneTexture {
+    uint32_t pitch;
+    uint32_t bits_per_pixel;
+    bool operator==(const SceneTexture&) const = default;
+  };
+  bool scene_scale_enabled_ = false;
+  std::array<uint32_t, kSceneRegisters.size()> scene_saved_registers_{};
+  // Resolved from the scaled scene, by physical page.
+  std::unordered_map<uint32_t, SceneTexture> scene_textures_;
+  uint32_t scene_textures_version_ = 0;
+  uint32_t scene_textures_checked_version_ = 0;
 };
 
 }  // namespace rex::graphics::vulkan

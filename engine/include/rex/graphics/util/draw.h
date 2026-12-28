@@ -554,6 +554,9 @@ struct ResolveInfo {
   // copy_dest_base_raw (unadjusted RB_COPY_DEST_BASE).
   uint32_t rect_x0;
   uint32_t rect_y0;
+  // The bottom before the alignment to 8: 540 rows of a scaled scene are not a
+  // multiple of it, and its textures have no more rows.
+  uint32_t rect_y1_exact;
   uint32_t copy_dest_base_raw;
 
   bool IsCopyingDepth() const {
@@ -619,6 +622,10 @@ struct ResolveInfo {
     return std::make_pair((width_samples_div_8 + uint32_t(7)) >> 3, height_samples_div_8);
   }
 };
+
+// Set by the GPU thread while the registers describe a scene at 3/4 size
+// (scene_1080p); resolve vertices in memory still have the guest's size.
+extern bool scene_scaled;
 
 // Returns false if there was an error obtaining the info making it totally
 // invalid. fixed_rg[ba]16_truncated_to_minus_1_to_1 is false if 16_16[_16_16]

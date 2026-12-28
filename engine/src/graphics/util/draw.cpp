@@ -926,6 +926,8 @@ const ResolveCopyShaderInfo resolve_copy_shader_info[size_t(ResolveCopyShaderInd
     {"Resolve Copy Full 128bpp", true, 2, 4, 4, 3},
 };
 
+bool scene_scaled = false;
+
 bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
                     TraceWriter& trace_writer, uint32_t draw_resolution_scale_x,
                     uint32_t draw_resolution_scale_y, bool fixed_rg16_truncated_to_minus_1_to_1,
@@ -984,6 +986,13 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
   x1 = (x1 + 127) >> 8;
   y1 = (y1 + 127) >> 8;
 
+  if (scene_scaled) {
+    x0 = x0 * 3 / 4;
+    y0 = y0 * 3 / 4;
+    x1 = (x1 * 3 + 3) / 4;
+    y1 = (y1 * 3 + 3) / 4;
+  }
+
   auto pa_sc_window_offset = regs.Get<reg::PA_SC_WINDOW_OFFSET>();
 
   // Apply the window offset to the vertices.
@@ -1015,6 +1024,7 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
   // force-align the rectangle by expanding (D3D9 expands to the right/bottom
   // for some reason, haven't found how left/top is rounded, but logically it
   // would make sense to expand to the left/top too).
+  info_out.rect_y1_exact = scene_scaled ? uint32_t(y1) : UINT32_MAX;
   x0 &= ~int32_t(xenos::kResolveAlignmentPixels - 1);
   y0 &= ~int32_t(xenos::kResolveAlignmentPixels - 1);
   x1 = rex::align(x1, int32_t(xenos::kResolveAlignmentPixels));
