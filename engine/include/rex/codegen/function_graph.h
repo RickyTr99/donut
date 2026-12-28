@@ -192,6 +192,7 @@ class FunctionGraph {
   std::map<uint32_t, FunctionNode*>
       functionsByBase_;  // sorted by base for O(log f) interval lookup
   std::unordered_map<uint32_t, bool> functionHasXrefs_;  // entry -> hasXrefs
+  std::unordered_map<uint32_t, std::vector<uint32_t>> waitingFor_;  // jump target -> entries of the functions with it
   std::vector<std::pair<uint32_t, uint32_t>> chunks_;    // base, size pairs
   MemoryReader memoryReader_;
 

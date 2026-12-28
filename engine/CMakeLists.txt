@@ -266,10 +266,8 @@ add_subdirectory(src/audio)
 add_subdirectory(src/graphics)
 add_subdirectory(src/system)
 add_subdirectory(src/kernel)
-if(NOT ANDROID)
-    add_subdirectory(src/codegen)
-    add_subdirectory(src/rexglue)
-endif()
+add_subdirectory(src/codegen)
+add_subdirectory(src/rexglue)
 
 # Add tests subdirectory if tests are enabled
 if(REXGLUE_BUILD_TESTS)
