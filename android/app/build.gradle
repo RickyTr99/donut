@@ -2,8 +2,8 @@ plugins {
     id 'com.android.application'
 }
 
-// The build script can reuse an already compiled ARM64 game and runtime.
-def nativeLibraryDir = providers.gradleProperty('nativeLibraryDir').orNull
+// Native libraries and assets, prepared by build.sh.
+def stage = file('../stage')
 // Keep release credentials outside the checkout and command-line arguments.
 def releaseCredentials = ['STORE_FILE', 'STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']
         .collectEntries { name -> [name, providers.environmentVariable('RECOMP_ANDROID_SIGNING_' + name).orNull] }
@@ -17,37 +17,19 @@ android {
         ndkPath System.getenv('ANDROID_NDK_HOME')
     }
     defaultConfig {
-        applicationId 'io.github.yestermester.simpsons'
+        applicationId 'app.donut'
         minSdk 29
         targetSdk 36
-        versionCode 701
-        versionName '0.0.7.1'
+        versionCode 1
+        versionName '0.1.0'
         ndk { abiFilters 'arm64-v8a' }
-        if (!nativeLibraryDir) externalNativeBuild {
-            cmake {
-                arguments '-DREXSDK_DIR=' + file('../../tools/rexglue-sdk').absolutePath,
-                          '-DREXGLUE_ENABLE_TRACY=OFF',
-                          '-DREXGLUE_ENABLE_PERF_COUNTERS=ON',
-                          '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
-                          '-DANDROID_STL=c++_shared'
-                targets 'simpsons'
-                cppFlags '-std=c++23'
-            }
-        }
-    }
-    if (!nativeLibraryDir) externalNativeBuild {
-        cmake {
-            path file('../../simpsons/CMakeLists.txt')
-            version providers.gradleProperty('cmakeVersion').getOrElse('3.31.6')
-        }
     }
     sourceSets {
         main {
             // Use the Java glue shipped with the same SDL version as the runtime.
-            java.srcDir '../../tools/rexglue-sdk/thirdparty/sdl3/android-project/app/src/main/java'
-            java.exclude '**/ModProjects.java'
-            assets.srcDir layout.buildDirectory.dir('game-assets')
-            if (nativeLibraryDir) jniLibs.srcDir file(nativeLibraryDir)
+            java.srcDir '../../engine/thirdparty/sdl3/android-project/app/src/main/java'
+            assets.srcDir new File(stage, 'assets')
+            jniLibs.srcDir new File(stage, 'lib')
         }
     }
     signingConfigs {
@@ -66,8 +48,10 @@ android {
             if (hasReleaseCredentials) signingConfig signingConfigs.ownerRelease
         }
     }
+    androidResources { noCompress 'zip' }
     packaging {
-        jniLibs { useLegacyPackaging false }
+        // The app runs the recompiler, the compiler and the linker as files, so they must be extracted.
+        jniLibs { useLegacyPackaging true }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -78,7 +62,7 @@ android {
 tasks.register('requireReleaseSigning') {
     doLast {
         if (!hasReleaseCredentials) {
-            throw new GradleException('Release signing requires all four RECOMP_ANDROID_SIGNING_* environment variables; see android/README.md.')
+            throw new GradleException('Release signing requires all four RECOMP_ANDROID_SIGNING_* environment variables.')
         }
         def releaseStore = file(releaseCredentials.STORE_FILE)
         if (!releaseStore.isFile() || releaseStore.canonicalFile == android.signingConfigs.debug.storeFile.canonicalFile) {
@@ -88,37 +72,4 @@ tasks.register('requireReleaseSigning') {
 }
 tasks.configureEach {
     if (name == 'preReleaseBuild') dependsOn 'requireReleaseSigning'
-}
-
-tasks.register('prepareGameAssets', Exec) {
-    inputs.file('../../tools/native-renderer/translated_shaders.tar.xz')
-    inputs.file('../../tools/native-renderer/warmup-pipelines.txt')
-    inputs.file('../../tools/native-renderer/warmup-vertex-patches.txt')
-    inputs.file('../../tools/android/prepare_assets.py')
-    inputs.file('../touch-controls.json')
-    inputs.dir('../../tools/native-renderer/native_shaders')
-    inputs.file('../../launcher/launcher.py')
-    inputs.dir('../../launcher/ui')
-    inputs.file('../../modkit/api.json')
-    inputs.dir('../../modkit/examples/health-tools')
-    inputs.dir('../../modkit/examples/mission-walk')
-    inputs.file('../../tools/modkit/generate_templates.py')
-    outputs.dir(layout.buildDirectory.dir('game-assets'))
-    workingDir '../..'
-    commandLine 'python3', 'tools/android/prepare_assets.py',
-                layout.buildDirectory.dir('game-assets').get().asFile.absolutePath
-}
-tasks.named('preBuild').configure { dependsOn 'prepareGameAssets' }
-
-if (nativeLibraryDir) {
-    tasks.register('checkNativeLibraries') {
-        doLast {
-            for (name in ['libmain.so', 'librexruntime.so', 'libSDL3.so', 'libc++_shared.so']) {
-                if (!new File(nativeLibraryDir, 'arm64-v8a/' + name).isFile()) {
-                    throw new GradleException('Missing compiled Android library: ' + name)
-                }
-            }
-        }
-    }
-    tasks.named('preBuild').configure { dependsOn 'checkNativeLibraries' }
 }

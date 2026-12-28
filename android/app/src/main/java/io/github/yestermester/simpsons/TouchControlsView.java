@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -42,12 +43,15 @@ final class TouchControlsView extends View {
     private final SparseArray<Finger> fingers = new SparseArray<>();
     private final RectF bounds = new RectF();
     private final Path gear = new Path();
-    private final String scheme;
+    private final boolean editing;  // in the layout editor: shows what is hidden, sends nothing
+    private String scheme, selected = "";
+    private JSONObject edited;
+    private boolean held;
     private final boolean floatingStick, haptics, showMenu;
     private final float controlScale, opacity;
     private final float deadzone, cameraSensitivity;
     private final boolean cameraInvertY;
-    private final JSONArray definitions;
+    private JSONArray definitions;
     private Listener listener;
     private float leftInset, rightInset, topInset, bottomInset;
     private float unit;
@@ -57,11 +61,15 @@ final class TouchControlsView extends View {
 
     private static final class Control {
         final int kind, button, color;
-        final String label;
+        final String id, label, shown;  // shown: in the app's language
+        final boolean hidden;
         final float x, y, radius, opacity, scale;
         final RectF area;
-        Control(int kind, int button, String label, float x, float y, float radius, float opacity,
-                float scale, int color, RectF area) {
+        Control(String id, boolean hidden, int kind, int button, String label, float x, float y, float radius, float opacity,
+                float scale, int color, RectF area, String shown) {
+            this.id = id;
+            this.shown = shown;
+            this.hidden = hidden;
             this.kind = kind;
             this.button = button;
             this.label = label;
@@ -93,8 +101,11 @@ final class TouchControlsView extends View {
         }
     }
 
-    TouchControlsView(Context context) {
+    TouchControlsView(Context context) { this(context, false); }
+
+    TouchControlsView(Context context, boolean editing) {
         super(context);
+        this.editing = editing;
         SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
         controlScale = Math.max(0.8f, Math.min(1.3f, prefs.getFloat("touch_size", 1f)));
         opacity = Math.max(0.2f, Math.min(0.85f, prefs.getFloat("touch_opacity", 0.5f)));
@@ -112,7 +123,7 @@ final class TouchControlsView extends View {
         paint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        setOnApplyWindowInsetsListener((view, insets) -> {
+        if (!editing) setOnApplyWindowInsetsListener((view, insets) -> {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets safe = insets.getInsets(
                         WindowInsets.Type.displayCutout() | WindowInsets.Type.systemGestures());
@@ -154,15 +165,15 @@ final class TouchControlsView extends View {
         float margin = 12 * unit;
         bounds.set(leftInset + margin, topInset + margin,
                 getWidth() - rightInset - margin, getHeight() - bottomInset - margin);
-        JSONObject custom = TouchLayoutStore.load(getContext(), scheme).optJSONObject("controls");
+        JSONObject custom = editing ? edited : TouchLayoutStore.load(getContext(), scheme).optJSONObject("controls");
         try {
             for (int i = 0; i < definitions.length(); i++) {
                 JSONObject definition = definitions.getJSONObject(i);
                 JSONObject value = custom == null ? null : custom.optJSONObject(definition.getString("id"));
                 if (value == null) value = new JSONObject();
                 int kind = definition.getInt("kind");
-                if (value.optBoolean("hidden", definition.optBoolean("hidden"))) continue;
-                if (kind == MENU && !showMenu) continue;
+                boolean hidden = value.optBoolean("hidden", definition.optBoolean("hidden"));
+                if (!editing && (hidden || kind == MENU && !showMenu)) continue;
                 float scale = (float) value.optDouble("size", 1);
                 float radius = Math.min((float) definition.getDouble("radius") * unit * scale,
                         Math.min(bounds.width(), bounds.height()) * .45f);
@@ -183,17 +194,109 @@ final class TouchControlsView extends View {
                 }
                 boolean stick = kind == STICK_LEFT || kind == STICK_RIGHT || kind == MOVE_AREA;
                 float labelSpace = stick ? 18 * unit : 0;
-                controls.add(new Control(kind, definition.getInt("button"), definition.getString("label"),
+                controls.add(new Control(definition.getString("id"), hidden, kind, definition.getInt("button"), definition.getString("label"),
                         Math.max(bounds.left + radius, Math.min(bounds.right - radius, x)),
                         Math.max(bounds.top + radius, Math.min(bounds.bottom - radius - labelSpace, y)),
                         radius, (float) value.optDouble("opacity", opacity), scale,
-                        parseColor(definition.optString("color")), area));
+                        parseColor(definition.optString("color")), area,
+                        name(getContext(), definition.getString("label")).toUpperCase(java.util.Locale.getDefault())));
             }
         } catch (Exception error) { android.util.Log.e("TouchControls", "Could not lay out controls", error); }
         buildGear();
         invalidate();
     }
-    void reloadLayout() { layoutControls(); }
+
+    // ---- the layout editor ----
+    /** Shows a layout that is not saved yet. */
+    void edit(String scheme, JSONArray definitions, JSONObject controls, String selected) {
+        this.scheme = scheme;
+        this.definitions = definitions;
+        this.edited = controls;
+        this.selected = selected;
+        layoutControls();
+    }
+    void setHeld(boolean held) { this.held = held; invalidate(); }
+    void setInsets(float left, float top, float right, float bottom) {
+        leftInset = left; topInset = top; rightInset = right; bottomInset = bottom;
+        layoutControls();
+    }
+    private Control find(String id) {
+        for (Control control : controls) if (control.id.equals(id)) return control;
+        return null;
+    }
+    /** The control under a finger, or else its zone. */
+    String at(float x, float y, float reach) {
+        Control best = null;
+        float nearest = Float.MAX_VALUE;
+        for (Control control : controls) {
+            float distance = (float) Math.hypot(x - control.x, y - control.y) / Math.max(control.radius, reach);
+            if (control.kind == LOOK_AREA || distance > 1 || distance >= nearest) continue;
+            best = control;
+            nearest = distance;
+        }
+        if (best == null) for (Control control : controls) if (control.area != null && control.area.contains(x, y)) best = control;
+        return best == null ? null : best.id;
+    }
+    boolean onControl(String id, float x, float y, float reach) {
+        Control control = find(id);
+        return control != null && control.kind != LOOK_AREA
+                && Math.hypot(x - control.x, y - control.y) <= Math.max(control.radius, reach);
+    }
+    /** Where a control is drawn; null for the zone that has no picture. */
+    float[] centre(String id) {
+        Control control = find(id);
+        return control == null || control.kind == LOOK_AREA ? null : new float[] {control.x, control.y};
+    }
+    /** The stored place (0 to 1) of a control drawn at this point, kept inside the screen. */
+    float[] placeFor(String id, float x, float y) {
+        Control control = find(id);
+        if (control == null) return null;
+        float r = control.radius, label = control.isStick() ? 18 * unit : 0;
+        return new float[] {(Math.max(bounds.left + r, Math.min(bounds.right - r, x)) - bounds.left) / bounds.width(),
+                (Math.max(bounds.top + r, Math.min(bounds.bottom - r - label, y)) - bounds.top) / bounds.height()};
+    }
+
+    /** A control's name in the app's language; the controller's own names stay. */
+    static String name(Context context, String label) {
+        int name;
+        switch (label) {
+            case "MOVE": name = R.string.touch_move; break;
+            case "LOOK": case "CAMERA": name = R.string.touch_look; break;
+            case "JUMP": name = R.string.touch_jump; break;
+            case "ATTACK": name = R.string.touch_attack; break;
+            case "POWER": name = R.string.touch_power; break;
+            case "USE": name = R.string.touch_use; break;
+            case "LOCK": name = R.string.touch_lock; break;
+            case "TEAM": name = R.string.touch_team; break;
+            case "LIST": name = R.string.touch_list; break;
+            case "PAUSE": name = R.string.touch_pause; break;
+            case "CONTROLS": name = R.string.touch_gear; break;
+            default: return label;
+        }
+        return context.getString(name);
+    }
+
+    private void drawZone(Canvas canvas, Control control) {
+        boolean chosen = control.id.equals(selected);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(control.kind == LOOK_AREA ? 0x2f81f7 : 0x2ea043);
+        paint.setAlpha(control.hidden ? 12 : chosen ? 70 : 36);
+        canvas.drawRoundRect(control.area, 10 * unit, 10 * unit, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth((chosen ? 3 : 1.5f) * unit);
+        paint.setColor(chosen ? Panel.YELLOW : 0x80f0f4f8);
+        paint.setPathEffect(new DashPathEffect(new float[] {6 * unit, 5 * unit}, 0));
+        canvas.drawRoundRect(control.area, 10 * unit, 10 * unit, paint);
+        paint.setPathEffect(null);
+        if (control.kind != LOOK_AREA) return;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(14 * unit);
+        paint.setColor(control.hidden ? 0x70f6f2e6 : 0xe0f6f2e6);
+        paint.setShadowLayer(3 * unit, 0, unit, Color.BLACK);
+        canvas.drawText(getContext().getString(R.string.touch_look_here), control.area.centerX(), control.area.top + 24 * unit, paint);
+        paint.clearShadowLayer();
+    }
 
     // A unit gear: eight teeth around a ring, scaled when drawn.
     private void buildGear() {
@@ -244,6 +347,7 @@ final class TouchControlsView extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
+        if (editing) return false;  // the editor takes the touches
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_CANCEL) {
             reset();
@@ -375,6 +479,7 @@ final class TouchControlsView extends View {
     }
 
     private void publish() {
+        if (editing) return;
         int buttons = 0, lt = 0, rt = 0, lx = 0, ly = 0, rx = 0, ry = 0;
         for (int i = 0; i < fingers.size(); ++i) {
             Finger finger = fingers.valueAt(i);
@@ -424,9 +529,10 @@ final class TouchControlsView extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        if (editing) for (Control control : controls) if (control.area != null) drawZone(canvas, control);
         for (Control control : controls) {
             if (control.kind == LOOK_AREA) continue;
-            float opacity = control.opacity;
+            float opacity = control.hidden ? .2f : control.opacity;
             Finger active = null;
             for (int i = 0; i < fingers.size(); ++i) {
                 Finger finger = fingers.valueAt(i);
@@ -436,6 +542,7 @@ final class TouchControlsView extends View {
                 }
             }
             boolean stick = control.isStick();
+            String label = control.shown;
             // The move zone's stick rests faintly where the thumb usually is.
             if (control.kind == MOVE_AREA && active == null) opacity *= .55f;
             float x = active != null && stick ? active.originX : control.x;
@@ -451,7 +558,14 @@ final class TouchControlsView extends View {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth((active != null ? 2.5f : 1.5f) * unit);
             paint.setColor(active == null ? Color.argb((int) (230 * opacity), 240, 244, 248) : Color.rgb(255, 208, 56));
+            boolean chosen = editing && control.id.equals(selected);
+            if (chosen) {
+                paint.setColor(Panel.YELLOW);
+                paint.setStrokeWidth((held ? 7 : 4) * unit);
+            }
+            if (control.hidden) paint.setPathEffect(new DashPathEffect(new float[] {5 * unit, 4 * unit}, 0));
             canvas.drawCircle(x, y, control.radius, paint);
+            paint.setPathEffect(null);
             paint.setStyle(Paint.Style.FILL);
             paint.setTextAlign(Paint.Align.CENTER);
             int text = Color.argb((int) (Math.min(1f, opacity * 1.6f) * 255), 246, 242, 230);
@@ -468,7 +582,7 @@ final class TouchControlsView extends View {
                 canvas.drawCircle(x + dx, y + dy, control.radius * 0.38f, paint);
                 paint.setColor(text);
                 paint.setTextSize(10 * unit * control.scale);
-                canvas.drawText(control.label, x, y + control.radius + 15 * unit, paint);
+                canvas.drawText(label, x, y + control.radius + 15 * unit, paint);
             } else if (control.kind == DPAD) {
                 float r = control.radius;
                 paint.setColor(text);
@@ -479,7 +593,7 @@ final class TouchControlsView extends View {
                 canvas.drawText("▶", x + r * 0.60f, y + 6 * unit, paint);
                 if (!control.label.equals("D-PAD")) {
                     paint.setTextSize(10 * unit * control.scale);
-                    canvas.drawText(control.label, x, y + r + 15 * unit, paint);
+                    canvas.drawText(label, x, y + r + 15 * unit, paint);
                 }
             } else if (control.kind == MENU) {
                 paint.setColor(text);
@@ -490,9 +604,9 @@ final class TouchControlsView extends View {
                 canvas.restore();
             } else {
                 paint.setColor(text);
-                float size = control.label.length() > 4 ? 10 : control.label.length() > 2 ? 12 : 18;
+                float size = label.length() > 4 ? 10 : label.length() > 2 ? 12 : 18;
                 paint.setTextSize(size * unit * control.scale);
-                canvas.drawText(control.label, x, y - (paint.ascent() + paint.descent()) * 0.5f, paint);
+                canvas.drawText(label, x, y - (paint.ascent() + paint.descent()) * 0.5f, paint);
             }
         }
     }

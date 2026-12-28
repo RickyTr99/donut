@@ -16,9 +16,12 @@ import java.io.File;
 import java.util.ArrayList;
 import org.json.JSONObject;
 
-public final class GameActivity extends SDLActivity implements InputManager.InputDeviceListener {
+public final class GameActivity extends SDLActivity implements InputManager.InputDeviceListener, QuickMenu.Host {
     static volatile boolean active;
     private boolean closing;
+    private QuickMenu menu;
+    private int frameLimit;
+    private boolean leftStickHeld, rightStickHeld;
     private TouchControlsView controls;
     private InputManager inputManager;
     private android.window.OnBackInvokedCallback back;
@@ -85,12 +88,24 @@ public final class GameActivity extends SDLActivity implements InputManager.Inpu
         return args.toArray(new String[0]);
     }
 
+    // The game's own library is the one built on this device.
+    @Override protected String[] getLibraries() { return new String[]{"SDL3"}; }
+    @Override public void loadLibraries() {
+        super.loadLibraries();
+        System.load(getMainSharedObject());
+    }
+    @Override protected String getMainSharedObject() { return GameBuilder.library(this).getPath(); }
+
     @Override protected void onCreate(Bundle savedInstanceState) {
         active = true;
         super.onCreate(savedInstanceState);
         if (mBrokenLibraries) return;
         mLayout.setMotionEventSplittingEnabled(true);
         createControls();
+        frameLimit = getSharedPreferences("quick_menu", MODE_PRIVATE).getInt("frame_limit", 0);
+        menu = new QuickMenu(this, this);
+        mLayout.addView(menu, new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         showShaderPreparation();
         mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) { requestFrameRate(holder.getSurface()); }
@@ -104,7 +119,7 @@ public final class GameActivity extends SDLActivity implements InputManager.Inpu
         updateControllerVisibility();
         hideSystemBars();
         if (android.os.Build.VERSION.SDK_INT >= 33) {
-            back = this::closeGame;
+            back = this::backPressed;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
         }
     }
@@ -116,7 +131,79 @@ public final class GameActivity extends SDLActivity implements InputManager.Inpu
         controls.setListener(this::openControlEditor);
         mLayout.addView(controls, new RelativeLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (menu != null) menu.bringToFront();
     }
+
+    // ---- quick menu ----
+    private void backPressed() {
+        // Until the game runs there is nothing to pause: Back leaves, as before.
+        if (menu == null || shaderPreparation != null) closeGame();
+        else if (menu.isOpen()) menu.back();
+        else menu.open(false);
+    }
+    private void openMenuFromPad(int deviceId) {
+        // The menu takes the sticks from here on, so the game must see them centred.
+        android.view.MotionEvent.PointerProperties pointer = new android.view.MotionEvent.PointerProperties();
+        long now = android.os.SystemClock.uptimeMillis();
+        android.view.MotionEvent centred = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_MOVE, 1,
+                new android.view.MotionEvent.PointerProperties[] {pointer},
+                new android.view.MotionEvent.PointerCoords[] {new android.view.MotionEvent.PointerCoords()},
+                0, 0, 1, 1, deviceId, 0, InputDevice.SOURCE_JOYSTICK, 0);
+        org.libsdl.app.SDLControllerManager.handleJoystickMotionEvent(centred);
+        centred.recycle();
+        menu.open(true);
+    }
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (menu == null || closing) return super.dispatchKeyEvent(event);
+        int code = event.getKeyCode();
+        boolean press = event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0;
+        if (code == android.view.KeyEvent.KEYCODE_BACK) {
+            // Android also reports the right mouse button and an unhandled B as Back.
+            if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return super.dispatchKeyEvent(event);
+            if ((event.getFlags() & android.view.KeyEvent.FLAG_FALLBACK) != 0) return true;
+            if (press) {
+                if (event.isFromSource(InputDevice.SOURCE_GAMEPAD) && shaderPreparation == null && !menu.isOpen())
+                    openMenuFromPad(event.getDeviceId());
+                else backPressed();
+            }
+            return true;
+        }
+        if (code == android.view.KeyEvent.KEYCODE_BUTTON_THUMBL) leftStickHeld = event.getAction() == android.view.KeyEvent.ACTION_DOWN;
+        if (code == android.view.KeyEvent.KEYCODE_BUTTON_THUMBR) rightStickHeld = event.getAction() == android.view.KeyEvent.ACTION_DOWN;
+        if (menu.isOpen()) return menu.handleKey(event) || super.dispatchKeyEvent(event);
+        if (press && leftStickHeld && rightStickHeld && shaderPreparation == null) {
+            openMenuFromPad(event.getDeviceId());
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        return menu != null && menu.isOpen() && menu.handleMotion(event) || super.dispatchGenericMotionEvent(event);
+    }
+    private int launcherFrameRate() {
+        try {
+            return new JSONObject(getSharedPreferences("settings", MODE_PRIVATE).getString("launcher_values", "{}")).optInt("frame_rate", 60);
+        } catch (org.json.JSONException error) { return 60; }
+    }
+    // A cap can only lower the launcher's frame rate (0 there = unlimited).
+    @Override public int[] frameLimits() {
+        int rate = launcherFrameRate();
+        return rate <= 0 || rate > 60 ? new int[] {0, 30, 60} : rate > 30 ? new int[] {0, 30} : new int[] {0};
+    }
+    @Override public int frameLimit() { return frameLimit; }
+    @Override public int effectiveFrameRate() {
+        int rate = Math.max(0, launcherFrameRate());
+        return frameLimit == 0 ? rate : rate == 0 ? frameLimit : Math.min(rate, frameLimit);
+    }
+    @Override public void setFrameLimit(int fps) {
+        frameLimit = fps;
+        getSharedPreferences("quick_menu", MODE_PRIVATE).edit().putInt("frame_limit", fps).apply();
+        applyGameMode();
+    }
+    @Override public void menuOpened() { controls.reset(); setBackground(true); }
+    @Override public void menuClosed() { setBackground(false); }
+    @Override public void editLayout() { openControlEditor(); }
+    @Override public void quitGame() { closeGame(); }
     private void openControlEditor() {
         if (controls != null) controls.reset();
         startActivity(new Intent(this, TouchEditorActivity.class)
@@ -129,7 +216,7 @@ public final class GameActivity extends SDLActivity implements InputManager.Inpu
         if (mBrokenLibraries || android.os.Build.VERSION.SDK_INT < 31) return;
         android.app.GameManager games = getSystemService(android.app.GameManager.class);
         if (games == null) return;
-        int cap = games.getGameMode() == android.app.GameManager.GAME_MODE_BATTERY ? 30 : 0;
+        int cap = games.getGameMode() == android.app.GameManager.GAME_MODE_BATTERY ? 30 : frameLimit;
         if (cap != frameRateCap) {
             try {
                 nativeSetFrameRateCap(cap);
@@ -271,7 +358,7 @@ public final class GameActivity extends SDLActivity implements InputManager.Inpu
         if (!mBrokenLibraries && controls != null) menuHandler.post(menuCheck);
         if (controls != null) { createControls(); updateControllerVisibility(); }
         if (mSurface != null) requestFrameRate(mSurface.getHolder().getSurface());
-        setBackground(false);
+        setBackground(menu != null && menu.isOpen());
         nextGameModeCheck = 0;
     }
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -281,7 +368,7 @@ public final class GameActivity extends SDLActivity implements InputManager.Inpu
     }
     // Android 13 and newer use the dispatcher registered above.
     @android.annotation.SuppressLint("GestureBackNavigation")
-    @Override public void onBackPressed() { closeGame(); }
+    @Override public void onBackPressed() { backPressed(); }
     private void closeGame() {
         if (mBrokenLibraries || mSDLThread == null) { finish(); return; }
         if (closing) return;

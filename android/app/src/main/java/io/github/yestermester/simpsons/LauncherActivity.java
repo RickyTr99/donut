@@ -1,7 +1,6 @@
 package io.github.yestermester.simpsons;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.ComponentName;
 import android.content.ServiceConnection;
@@ -18,13 +17,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.webkit.JavascriptInterface;
-import android.webkit.JsResult;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -42,18 +34,16 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Hosts the shared launcher; Android owns file access and activity lifecycle. */
+/** Hosts the launcher menu: owns the settings, file access and the activity lifecycle. */
 public final class LauncherActivity extends Activity {
     private static final int PICK_GAME = 1, EXPORT_SUPPORT = 2, PLAY_GAME = 3, NOTIFICATIONS = 4, PICK_ISO = 5, PICK_MOD = 6;
-    private static final String ORIGIN = "https://launcher.simpsons.local";
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private SharedPreferences preferences;
-    private WebView web;
+    private LauncherMenu menu;
     private JSONObject schema, values;
     private GamePatches gamePatches;
     private AppUpdater updater;
@@ -62,8 +52,8 @@ public final class LauncherActivity extends Activity {
     private LinearLayout loading;
     private TextView loadingMessage;
     private ProgressBar loadingProgress;
-    private boolean pageLoaded, startupFinished;
-    private volatile boolean busy = true, prepared, engineReady;
+    private boolean startupFinished;
+    private volatile boolean busy = true, prepared;
     private volatile boolean gameRunning = true;
     private boolean gameBound, startGameWhenConnected;
     private volatile String launchUserData;
@@ -84,8 +74,7 @@ public final class LauncherActivity extends Activity {
             } catch (Exception error) {
                 if (start) {
                     try { sessionRequest(GameSessionService.CANCEL); } catch (Exception ignored) { }
-                    new AlertDialog.Builder(LauncherActivity.this).setMessage("Could not start the game: " + error.getMessage())
-                            .setPositiveButton("OK", null).show();
+                    menu.tell(getString(R.string.start_failed, error.getMessage()));
                 }
                 gameRunning = false;
                 disconnectGameSession();
@@ -115,7 +104,7 @@ public final class LauncherActivity extends Activity {
         updater = new AppUpdater(this);
         art = new LauncherArt(this, gameDir(), new File(getFilesDir(), "art"));
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xff17213d);
+        root.setBackgroundColor(Panel.WALL);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets safe = insets.getInsets(android.view.WindowInsets.Type.systemBars()
@@ -128,89 +117,42 @@ public final class LauncherActivity extends Activity {
             }
             return insets.consumeSystemWindowInsets().consumeDisplayCutout();
         });
-        web = new WebView(this);
-        web.setBackgroundColor(0xff19202d);
-        web.getSettings().setJavaScriptEnabled(true);
-        web.getSettings().setDomStorageEnabled(true);
-        web.getSettings().setAllowFileAccess(false);
-        web.getSettings().setAllowContentAccess(false);
-        web.getSettings().setSupportMultipleWindows(false);
-        web.addJavascriptInterface(new Bridge(), "AndroidLauncher");
-        web.setWebViewClient(new WebViewClient() {
-            @Override public void onPageFinished(WebView view, String url) {
-                pageLoaded = true;
-                showLauncherWhenReady();
-            }
-            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                if (!isLocal(uri)) return emptyResponse(403, "Forbidden");
-                String path = uri.getPath();
-                if (path == null || path.equals("/")) path = "/index.html";
-                if (path.contains("..") || path.contains("\\") || !request.getMethod().equals("GET")) {
-                    return emptyResponse(403, "Forbidden");
-                }
-                if (path.startsWith("/art/")) {
-                    File picture = art.picture(path.substring(5));
-                    if (picture == null) return emptyResponse(404, "Not Found");
-                    try { return new WebResourceResponse("image/jpeg", null, new java.io.FileInputStream(picture)); }
-                    catch (IOException error) { return emptyResponse(404, "Not Found"); }
-                }
-                String mime = path.endsWith(".html") ? "text/html" : path.endsWith(".ttf") ? "font/ttf" : path.endsWith(".js") ? "text/javascript" : "application/octet-stream";
-                try {
-                    InputStream input = getAssets().open("launcher" + path);
-                    Map<String, String> headers = new LinkedHashMap<>();
-                    headers.put("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src 'none'; object-src 'none'");
-                    return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers, input);
-                } catch (IOException error) { return emptyResponse(404, "Not Found"); }
-            }
-            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                if (isLocal(request.getUrl())) return false;
-                if (request.isForMainFrame()) openExternal(request.getUrl());
-                return true;
-            }
-        });
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
-                new AlertDialog.Builder(LauncherActivity.this).setMessage(message)
-                        .setPositiveButton("OK", (dialog, which) -> result.confirm())
-                        .setOnCancelListener(dialog -> result.cancel()).show();
-                return true;
-            }
-            @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
-                new AlertDialog.Builder(LauncherActivity.this).setMessage(message)
-                        .setPositiveButton("Continue", (dialog, which) -> result.confirm())
-                        .setNegativeButton("Cancel", (dialog, which) -> result.cancel())
-                        .setOnCancelListener(dialog -> result.cancel()).show();
-                return true;
-            }
-        });
-        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        menu = new LauncherMenu(this);
+        root.addView(menu, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        int firstTab = getIntent().getBooleanExtra("show_mods", false) ? LauncherMenu.MODS
+                : getIntent().getBooleanExtra("show_install", false) ? LauncherMenu.GAME
+                : savedInstanceState == null ? 0 : savedInstanceState.getInt("tab");
         loading = new LinearLayout(this);
         loading.setOrientation(LinearLayout.VERTICAL);
         loading.setGravity(Gravity.CENTER);
         loading.setPadding(dp(28), dp(24), dp(28), dp(24));
-        loading.setBackgroundColor(0xff17213d);
+        loading.setBackgroundColor(Panel.WALL);
         ImageView donut = new ImageView(this);
         donut.setImageResource(R.drawable.ic_donut);
         loading.addView(donut, new LinearLayout.LayoutParams(dp(100), dp(100)));
         TextView title = new TextView(this);
-        title.setText("The Simpsons Game Recompiled"); title.setTextColor(0xffffd90f);
+        title.setText(R.string.game_title); title.setTextColor(Panel.YELLOW);
         title.setTextSize(22); title.setGravity(Gravity.CENTER);
         loading.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         loadingMessage = new TextView(this);
-        loadingMessage.setText("Opening the launcher…"); loadingMessage.setTextColor(0xfff6f2e6);
+        loadingMessage.setText(R.string.preparing); loadingMessage.setTextColor(Panel.TEXT);
         loadingMessage.setTextSize(16); loadingMessage.setGravity(Gravity.CENTER); loadingMessage.setPadding(0, dp(20), 0, dp(12));
         loading.addView(loadingMessage);
         loadingProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         loadingProgress.setMax(100); loadingProgress.setIndeterminate(false);
+        loadingProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(Panel.YELLOW));
         loading.addView(loadingProgress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12)));
         root.addView(loading, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
         connectGameSession(false);
         worker.execute(() -> {
             try {
-                startupProgress("Loading your settings", 2);
+                startupProgress(R.string.preparing, 2);
                 schema = new JSONObject(readAsset("launcher-settings.json"));
+                // Ours: at a resolution_scale of 2, draws 1920x1080 instead of 2560x1440.
+                schema.getJSONObject("values").put("scene_1080p", true);
+                schema.getJSONObject("defaults").put("scene_1080p", true);
+                schema.getJSONObject("types").put("scene_1080p", "bool");
                 values = new JSONObject(schema.getJSONObject("values").toString());
                 JSONObject saved = new JSONObject(preferences.getString("launcher_values", "{}"));
                 for (Iterator<String> keys = values.keys(); keys.hasNext();) {
@@ -218,21 +160,16 @@ public final class LauncherActivity extends Activity {
                     if (saved.has(key)) values.put(key, saved.get(key));
                 }
                 values.put("gpu", "vulkan").put("fullscreen", true).put("resolution", "").put("mnk_mode", false);
+                if (!saved.has("user_language")) values.put("user_language", deviceLanguage());
                 if (!saved.has("frame_rate") && isLowEndDevice()) {
                     // A steady 30 plays better than an uneven 40-something.
                     values.put("frame_rate", 30);
                 }
                 gamePatches = new GamePatches(gameDir(), new JSONObject(readAsset("game-patches.json")));
-                runOnUiThread(() -> { if (!isDestroyed()) web.loadUrl(ORIGIN +
-                        (getIntent().getBooleanExtra("show_mods", false) ? "/#mods" :
-                         getIntent().getBooleanExtra("show_install", false) ? "/#install" : "/")); });
-                try (ZipFile apk = new ZipFile(getApplicationInfo().sourceDir)) {
-                    engineReady = apk.getEntry("lib/arm64-v8a/libmain.so") != null;
-                }
                 if (android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE) != 4096) {
                     throw new IOException("This development build requires Android with 4 KB memory pages. 16 KB runtime support is not ready yet.");
                 }
-                startupProgress("Checking your game files", 5);
+                startupProgress(R.string.preparing, 5);
                 if (!GameImportService.isRunning()) recoverGameImport();
                 File previousSaves = new File(getFilesDir(), "saves.previous");
                 File saves = new File(getFilesDir(), "simpsons");
@@ -241,11 +178,12 @@ public final class LauncherActivity extends Activity {
                 }
                 prepareAssets();
                 writeSettings();
-                startupProgress("Ready", 100);
+                startupProgress(R.string.preparing, 100);
                 prepared = true;
                 finishWork(null);
                 updater.check();
-            } catch (Exception error) { finishWork("Could not prepare the game: " + error.getMessage()); }
+                menu.loadLogo(gameDir());
+            } catch (Exception error) { finishWork(getString(R.string.prepare_failed, error.getMessage())); }
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
                 startupFinished = true;
@@ -254,34 +192,28 @@ public final class LauncherActivity extends Activity {
                     loadingProgress.setVisibility(View.GONE);
                     return;
                 }
-                showLauncherWhenReady();
+                menu.start(firstTab);
+                loading.animate().alpha(0f).setDuration(250).withEndAction(() -> loading.setVisibility(View.GONE));
             });
         });
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-    private void startupProgress(String message, int percent) {
+    private void startupProgress(int text, int percent) {
+        String message = getString(text);
         workMessage = message; startupPercent = percent;
         runOnUiThread(() -> {
             if (isDestroyed()) return;
-            loadingMessage.setText(message + " · " + percent + "%");
+            loadingMessage.setText(message + "  " + percent + "%");
             loadingProgress.setProgress(percent);
         });
-    }
-    private void showLauncherWhenReady() {
-        if (pageLoaded && startupFinished) {
-            loading.setVisibility(View.GONE);
-            web.evaluateJavascript("refresh()", null);
-        }
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (pageLoaded && intent.getBooleanExtra("show_mods", false)) {
-            web.evaluateJavascript("document.querySelector('nav [data-tab=mods]').click();refresh()", null);
-        } else if (pageLoaded && intent.getBooleanExtra("show_install", false)) {
-            web.evaluateJavascript("document.querySelector('nav [data-tab=install]').click();refresh()", null);
-        }
+        if (!startupFinished) return;
+        if (intent.getBooleanExtra("show_mods", false)) menu.open(LauncherMenu.MODS);
+        else if (intent.getBooleanExtra("show_install", false)) menu.open(LauncherMenu.GAME);
     }
 
     private boolean sessionRequest(int code) throws Exception {
@@ -298,7 +230,7 @@ public final class LauncherActivity extends Activity {
         gameBound = bindService(new Intent(this, GameSessionService.class), gameConnection, BIND_AUTO_CREATE);
         if (!gameBound) {
             gameRunning = false;
-            new AlertDialog.Builder(this).setMessage("Could not open the game session.").setPositiveButton("OK", null).show();
+            menu.tell(getString(R.string.start_failed, "GameSessionService"));
         }
     }
     private void disconnectGameSession() {
@@ -306,17 +238,11 @@ public final class LauncherActivity extends Activity {
         gameSession = null;
     }
 
-    private boolean isLocal(Uri uri) {
-        return "https".equals(uri.getScheme()) && "launcher.simpsons.local".equals(uri.getHost()) && uri.getPort() == -1;
-    }
-    private WebResourceResponse emptyResponse(int code, String reason) {
-        return new WebResourceResponse("text/plain", "UTF-8", code, reason, null, new ByteArrayInputStream(new byte[0]));
-    }
-    private void openExternal(Uri uri) {
+    void openExternal(Uri uri) {
         if (!"https".equals(uri.getScheme())) return;
         try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
         catch (android.content.ActivityNotFoundException error) {
-            new AlertDialog.Builder(this).setMessage("No browser is available to open this link.").setPositiveButton("OK", null).show();
+            menu.tell(getString(R.string.no_browser));
         }
     }
     private String readAsset(String name) throws IOException {
@@ -331,96 +257,99 @@ public final class LauncherActivity extends Activity {
         return new JSONObject().put("ok", ok).put("msg", message);
     }
 
-    private final class Bridge {
-        @JavascriptInterface public String theme() { return preferences.getString("ui_theme", "system"); }
-        @JavascriptInterface public synchronized String request(String method, String path, String body) {
-            try {
-                JSONObject data = new JSONObject(body);
-                if (method.equals("GET")) {
-                    switch (path) {
-                        case "/api/status": return status().toString();
-                        case "/api/settings": return new JSONObject().put("values", values).put("defaults", schema.getJSONObject("defaults")).toString();
-                        case "/api/log": return new JSONObject().put("lines", logTail()).toString();
-                        case "/api/diagnostics": return new JSONObject().put("enabled", true).put("tail", logTail()).put("dir", "the app's private storage").toString();
-                        default: return result(false, "This action is unavailable on Android.").toString();
-                    }
-                }
-                if (!method.equals("POST")) return result(false, "Unsupported request").toString();
+    String theme() { return preferences.getString("ui_theme", "system"); }
+    void setTheme(String theme) { preferences.edit().putString("ui_theme", theme).apply(); }
+    File picture(String name) { return art.picture(name); }
+    /** Only the project's own package can be updated from its releases. */
+    boolean official() { return getPackageName().equals("io.github.yestermester.simpsons"); }
+    /** The menu's pictures come from the game's files. */
+    void gameImported() { worker.execute(() -> menu.loadLogo(gameDir())); }
+
+    /** What the menu asks for. Not on the main thread. */
+    JSONObject request(String method, String path, String body) {
+        try {
+            JSONObject data = new JSONObject(body);
+            if (method.equals("GET")) {
                 switch (path) {
-                    case "/api/settings":
-                        saveValues(data.getJSONObject("values"));
-                        return result(true, "Saved").toString();
-                    case "/api/ui-theme":
-                        String theme = data.optString("theme", "system");
-                        if (!theme.equals("light") && !theme.equals("dark")) theme = "system";
-                        preferences.edit().putString("ui_theme", theme).apply();
-                        return result(true, "Saved").toString();
-                    case "/api/launch":
-                        if (isWorking() || !prepared || !engineReady || !hasGame()) return result(false, "Import your game files and wait for preparation to finish.").toString();
-                        if (gameRunning) return result(false, "The game is already running.").toString();
-                        return launchInstalledMods().toString();
-                    case "/api/install":
-                    case "/api/import-folder":
-                        if (isWorking() || gameRunning) return result(false, "Close the game and wait for the current operation to finish.").toString();
-                        boolean folder = path.equals("/api/import-folder");
-                        runOnUiThread(() -> {
-                            Intent picker = new Intent(folder ? Intent.ACTION_OPEN_DOCUMENT_TREE : Intent.ACTION_OPEN_DOCUMENT);
-                            if (!folder) picker.addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-                                    .putExtra(Intent.EXTRA_TITLE, "Choose your Xbox 360 game ISO");
-                            picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                            startActivityForResult(picker, folder ? PICK_GAME : PICK_ISO);
-                        });
-                        return result(true, folder ? "Choose your extracted game folder. Subfolders are searched automatically." : "Choose your Xbox 360 game ISO. It will be extracted on this device.").toString();
-                    case "/api/cancel-install":
-                        runOnUiThread(() -> GameImportService.cancel(LauncherActivity.this));
-                        return result(true, "Stopping the import…").toString();
-                    case "/api/edit-touch-layout":
-                        if (busy || !prepared) return result(false, "Wait for preparation to finish.").toString();
-                        runOnUiThread(() -> startActivity(new Intent(LauncherActivity.this, TouchEditorActivity.class)));
-                        return result(true, "Opened the control editor.").toString();
-                    case "/api/patch":
-                        if (isWorking() || gameRunning) return result(false, "Close the game and wait for the current operation to finish before changing patches.").toString();
-                        if (data.optString("id").equals("cutscene_skip")) {
-                            saveValues(new JSONObject().put("cutscene_skip", data.getBoolean("enable")));
-                            return result(true, "Cutscene skipping updated.").toString();
-                        }
-                        return gamePatches.apply(data).toString();
-                    case "/api/mods":
-                        if (isWorking() || gameRunning) return result(false, "Close the game and wait for the current operation to finish.").toString();
-                        if (data.optString("action").equals("install")) {
-                            runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                                    .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
-                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), PICK_MOD));
-                            return result(true, "Choose a mod ZIP package.").toString();
-                        }
-                        if (modPackages == null) modPackages = new ModPackages(LauncherActivity.this);
-                        return modPackages.change(data).toString();
-                    case "/api/mod-projects":
-                        return result(false, "Project authoring is available in the Windows/Linux Modkit application.").toString();
-                    case "/api/backup-saves": return backupSaves().toString();
-                    case "/api/restore-saves": return restoreSaves(data.getString("name")).toString();
-                    case "/api/support-bundle":
-                        runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
-                                .putExtra(Intent.EXTRA_TITLE, "simpsons-android-support.zip"), EXPORT_SUPPORT));
-                        return result(true, "Choose where to save the support bundle.").toString();
-                    case "/api/check-updates":
-                        updater.check();
-                        return result(true, "Checking for updates…").toString();
-                    case "/api/apply-update":
-                        if (gameRunning) return result(false, "Close the game before updating.").toString();
-                        updater.apply();
-                        return result(true, "Updating…").toString();
-                    case "/api/regen-art":
-                        if (!hasGame()) return result(false, "Import your game first.").toString();
-                        art.generate(true);
-                        return result(true, "Grabbing pictures from your cutscenes…").toString();
-                    default: return result(false, "This action is unavailable on Android.").toString();
+                    case "/api/status": return status();
+                    case "/api/settings": synchronized (this) { return new JSONObject().put("values", new JSONObject(values.toString())); }
+                    case "/api/log": return new JSONObject().put("lines", logTail());
+                    default: return result(false, "This action is unavailable on Android.");
                 }
-            } catch (Exception error) {
-                try { return result(false, error.getMessage() == null ? "Request failed" : error.getMessage()).toString(); }
-                catch (Exception ignored) { return "{\"ok\":false}"; }
             }
+            if (!method.equals("POST")) return result(false, "Unsupported request");
+            switch (path) {
+                case "/api/settings":
+                    saveValues(data.getJSONObject("values"));
+                    return result(true, "");
+                case "/api/launch":
+                    if (isWorking() || !prepared || !hasGame()) return result(false, getString(R.string.not_ready));
+                    if (gameRunning) return result(false, getString(R.string.already_running));
+                    if (!GameBuilder.ready(this)) {  // after an update of the app
+                        GameImportService.beginBuild(this);
+                        installResult = null;
+                        return result(true, "");
+                    }
+                    return launchInstalledMods();
+                case "/api/install":
+                case "/api/import-folder":
+                    if (isWorking() || gameRunning) return result(false, getString(R.string.close_game));
+                    boolean folder = path.equals("/api/import-folder");
+                    runOnUiThread(() -> {
+                        Intent picker = new Intent(folder ? Intent.ACTION_OPEN_DOCUMENT_TREE : Intent.ACTION_OPEN_DOCUMENT);
+                        if (!folder) picker.addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                                .putExtra(Intent.EXTRA_TITLE, getString(R.string.choose_iso));
+                        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                        startActivityForResult(picker, folder ? PICK_GAME : PICK_ISO);
+                    });
+                    return result(true, folder ? "Choose your extracted game folder. Subfolders are searched automatically." : "Choose your Xbox 360 game ISO. It will be extracted on this device.");
+                case "/api/cancel-install":
+                    runOnUiThread(() -> GameImportService.cancel(LauncherActivity.this));
+                    return result(true, "Stopping the import…");
+                case "/api/edit-touch-layout":
+                    if (busy || !prepared) return result(false, getString(R.string.not_ready));
+                    runOnUiThread(() -> startActivity(new Intent(LauncherActivity.this, TouchEditorActivity.class)));
+                    return result(true, "Opened the control editor.");
+                case "/api/patch":
+                    if (isWorking() || gameRunning) return result(false, getString(R.string.close_game));
+                    if (data.optString("id").equals("cutscene_skip")) {
+                        saveValues(new JSONObject().put("cutscene_skip", data.getBoolean("enable")));
+                        return result(true, "Cutscene skipping updated.");
+                    }
+                    return gamePatches.apply(data);
+                case "/api/mods":
+                    if (isWorking() || gameRunning) return result(false, getString(R.string.close_game));
+                    if (data.optString("action").equals("install")) {
+                        runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), PICK_MOD));
+                        return result(true, "Choose a mod ZIP package.");
+                    }
+                    if (modPackages == null) modPackages = new ModPackages(LauncherActivity.this);
+                    return modPackages.change(data);
+                case "/api/backup-saves": return backupSaves();
+                case "/api/restore-saves": return restoreSaves(data.getString("name"));
+                case "/api/support-bundle":
+                    runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
+                            .putExtra(Intent.EXTRA_TITLE, "simpsons-android-support.zip"), EXPORT_SUPPORT));
+                    return result(true, "Choose where to save the support bundle.");
+                case "/api/check-updates":
+                    updater.check();
+                    return result(true, "Checking for updates…");
+                case "/api/apply-update":
+                    if (gameRunning) return result(false, getString(R.string.close_game));
+                    updater.apply();
+                    return result(true, "Updating…");
+                case "/api/regen-art":
+                    if (!hasGame()) return result(false, getString(R.string.not_ready));
+                    art.generate(true);
+                    return result(true, "Grabbing pictures from your cutscenes…");
+                default: return result(false, "This action is unavailable on Android.");
+            }
+        } catch (Exception error) {
+            try { return result(false, error.getMessage() == null ? "Request failed" : error.getMessage()); }
+            catch (Exception ignored) { return new JSONObject(); }
         }
     }
 
@@ -433,11 +362,11 @@ public final class LauncherActivity extends Activity {
                     .put("message", workMessage).put("log", new JSONArray().put(workMessage))
                 : GameImportService.snapshot(this);
         if (installResult != null) install.put("ok", installResult);
-        return new JSONObject().put("engine_ready", engineReady && prepared).put("gamedata_ready", hasGame())
+        return new JSONObject().put("engine_ready", prepared && GameBuilder.ready(this)).put("gamedata_ready", hasGame())
                 .put("running", gameRunning).put("engine_date", "Android ARM64")
                 .put("version", getPackageManager().getPackageInfo(getPackageName(), 0).versionName)
                 .put("platforms", new JSONArray().put(new JSONObject().put("name", "Android · Vulkan").put("state", "development")))
-                .put("github_repo", "YesterMester/TheSimpsonsGameRecomp").put("install", install).put("preparing", busy && !prepared)
+                .put("github_repo", AppUpdater.REPO).put("install", install).put("preparing", busy && !prepared)
                 .put("art", art.pictures()).put("art_version", art.version()).put("art_running", art.running())
                 .put("update", updater.state())
                 .put("backups", listBackups()).put("mods", modPackages == null ? new JSONArray() : modPackages.list())
@@ -598,52 +527,13 @@ public final class LauncherActivity extends Activity {
         busy = false;
     }
     private void prepareAssets() throws Exception {
-        JSONObject index = new JSONObject(readAsset("native-shaders-index.json"));
-        String fingerprint = index.getString("fingerprint");
-        File shaders = new File(getFilesDir(), "native_shaders");
-        File marker = new File(shaders, "asset-index.json");
-        if (!fingerprint.equals(preferences.getString("assets_fingerprint", "")) || !marker.isFile()) {
-            JSONObject previous = marker.isFile() ? new JSONObject(new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8)) : new JSONObject();
-            JSONObject previousFiles = previous.optJSONObject("files");
-            JSONObject files = index.getJSONObject("files");
-            long total = index.getLong("bytes"), done = 0, lastUpdate = 0;
-            int count = 0;
-            if (!shaders.isDirectory() && !shaders.mkdirs()) throw new IOException("Cannot create the shader folder");
-            byte[] buffer = new byte[256 * 1024];
-            for (Iterator<String> keys = files.keys(); keys.hasNext();) {
-                if (Thread.currentThread().isInterrupted()) throw new IOException("Preparation interrupted");
-                String key = keys.next();
-                if (key.startsWith("/") || key.contains("..") || key.contains("\\")) throw new IOException("Invalid shader asset path");
-                JSONObject entry = files.getJSONObject(key);
-                File destination = new File(shaders, key);
-                JSONObject old = previousFiles == null ? null : previousFiles.optJSONObject(key);
-                boolean unchanged = old != null && entry.getString("sha256").equals(old.optString("sha256"))
-                        && destination.isFile() && destination.length() == entry.getLong("size");
-                if (!unchanged) {
-                    File parent = destination.getParentFile();
-                    if (!parent.isDirectory() && !parent.mkdirs()) throw new IOException("Cannot create the shader folder");
-                    File temporary = new File(parent, destination.getName() + ".importing");
-                    try (InputStream input = getAssets().open("native_shaders/" + key); FileOutputStream output = new FileOutputStream(temporary)) {
-                        int length;
-                        while ((length = input.read(buffer)) != -1) {
-                            if (Thread.currentThread().isInterrupted()) throw new IOException("Preparation interrupted");
-                            output.write(buffer, 0, length);
-                        }
-                    }
-                    if (temporary.length() != entry.getLong("size") || !temporary.renameTo(destination)) throw new IOException("Could not prepare " + key);
-                }
-                done += entry.getLong("size"); count++;
-                long now = android.os.SystemClock.uptimeMillis();
-                if (now - lastUpdate >= 100 || count == files.length()) {
-                    lastUpdate = now;
-                    startupProgress("Preparing shader files " + count + " / " + files.length(), 8 + (int) (done * 86 / Math.max(1, total)));
-                }
-            }
-            // Flush this marker once after the batch, rather than syncing thousands of shader files separately.
-            try (InputStream input = new ByteArrayInputStream(index.toString().getBytes(StandardCharsets.UTF_8))) { copyFile(input, marker); }
-            preferences.edit().putString("assets_fingerprint", fingerprint).commit();
+        String installed = String.valueOf(getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime);
+        if (!installed.equals(preferences.getString("assets_version", ""))) {
+            GameBuilder.delete(new File(getFilesDir(), "native_shaders"));
+            copyAsset("native_shaders", new File(getFilesDir(), "native_shaders"));
+            preferences.edit().putString("assets_version", installed).commit();
         }
-        startupProgress("Finishing preparation", 96);
+        startupProgress(R.string.preparing, 96);
         File config = new File(getFilesDir(), "simpsons.toml");
         if (!config.exists()) copyAsset("simpsons.toml", config);
     }
@@ -679,12 +569,12 @@ public final class LauncherActivity extends Activity {
                 getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
             } catch (SecurityException ignored) { }
             try {
-                if (isWorking() || gameRunning) throw new IOException("Close the game before installing mods.");
+                if (isWorking() || gameRunning) throw new IOException(getString(R.string.close_game));
                 GameImportService.beginMod(this, uri);
                 installResult = null;
-                web.evaluateJavascript("document.querySelector('nav [data-tab=mods]').click();refresh()", null);
+                menu.open(LauncherMenu.MODS);
             } catch (Exception error) {
-                new AlertDialog.Builder(this).setMessage("Could not install the mod: " + error.getMessage()).setPositiveButton("OK", null).show();
+                menu.tell(error.getMessage());
             }
             return;
         }
@@ -694,10 +584,7 @@ public final class LauncherActivity extends Activity {
                 getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
         catch (SecurityException error) { android.util.Log.w("GameImport", "The provider did not offer persistent folder access", error); }
-        if (hasGame()) new AlertDialog.Builder(this).setTitle("Replace the imported game?")
-                .setMessage("Your saves and settings will be kept. The new files must finish importing before the existing game is replaced.")
-                .setPositiveButton("Import", (dialog, which) -> importGame(uri, requestCode == PICK_ISO)).setNegativeButton("Cancel", null).show();
-        else importGame(uri, requestCode == PICK_ISO);
+        importGame(uri, requestCode == PICK_ISO);  // the menu has already asked about replacing the game
     }
     private void importGame(Uri tree, boolean iso) {
         pendingImport = tree;
@@ -713,9 +600,8 @@ public final class LauncherActivity extends Activity {
         try {
             GameImportService.begin(this, pendingImport, pendingImportIso);
             installResult = null;
-            web.evaluateJavascript("document.querySelector('nav [data-tab=install]').click();refresh()", null);
         } catch (Exception error) {
-            new AlertDialog.Builder(this).setMessage("Could not start the import: " + error.getMessage()).setPositiveButton("OK", null).show();
+            menu.tell(error.getMessage());
         }
         pendingImport = null;
     }
@@ -726,6 +612,7 @@ public final class LauncherActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         if (pendingImport != null) state.putString("pending_import", pendingImport.toString());
         state.putBoolean("pending_import_iso", pendingImportIso);
+        state.putInt("tab", menu.tab());
         super.onSaveInstanceState(state);
     }
 
@@ -744,16 +631,16 @@ public final class LauncherActivity extends Activity {
         return size;
     }
     private JSONObject backupSaves() throws Exception {
-        if (isWorking() || gameRunning) return result(false, "Close the game before backing up saves.");
+        if (isWorking() || gameRunning) return result(false, getString(R.string.close_game));
         File saves = new File(getFilesDir(), "simpsons");
-        if (!saves.isDirectory()) return result(false, "No saves have been created yet.");
+        if (!saves.isDirectory()) return result(false, getString(R.string.no_saves));
         String name = new SimpleDateFormat("yyyy-MM-dd-HH-mm-ss-SSS", Locale.ROOT).format(new Date());
         File destination = new File(backupDir(), name);
         copyTree(saves, destination);
         return result(true, "Saves backed up on this device.");
     }
     private JSONObject restoreSaves(String name) throws Exception {
-        if (isWorking() || gameRunning) return result(false, "Close the game before restoring saves.");
+        if (isWorking() || gameRunning) return result(false, getString(R.string.close_game));
         if (!name.matches("[0-9-]+")) return result(false, "Invalid backup name.");
         File source = new File(backupDir(), name);
         if (!source.isDirectory()) return result(false, "Backup not found.");
@@ -819,7 +706,10 @@ public final class LauncherActivity extends Activity {
                         + "\nThermal status " + getSystemService(android.os.PowerManager.class).getCurrentThermalStatus() + "\n";
                 zip.write(device.getBytes(StandardCharsets.UTF_8)); zip.closeEntry();
                 finishWork(null);
-            } catch (Exception error) { finishWork("Could not save support bundle: " + error.getMessage()); }
+            } catch (Exception error) {
+                finishWork(null);
+                runOnUiThread(() -> { if (!isDestroyed()) menu.tell(error.getMessage()); });
+            }
         });
     }
 
@@ -829,8 +719,31 @@ public final class LauncherActivity extends Activity {
         if (children != null) for (File child : children) removeTree(child);
         if (!file.delete()) throw new IOException("Cannot remove " + file.getName());
     }
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus || android.os.Build.VERSION.SDK_INT < 30) return;
+        android.view.WindowInsetsController bars = getWindow().getInsetsController();
+        if (bars == null) return;
+        bars.hide(android.view.WindowInsets.Type.systemBars());
+        bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+    }
+
+    // The game's language numbers; discs carry only some of them, usually the owner's own.
+    private static int deviceLanguage() {
+        switch (java.util.Locale.getDefault().getLanguage()) {
+            case "de": return 3;
+            case "fr": return 4;
+            case "es": return 5;
+            case "it": return 6;
+            default: return 1;
+        }
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        return menu.handleKey(event) || super.dispatchKeyEvent(event);
+    }
     @Override protected void onPause() {
-        if (web != null) { web.onPause(); web.pauseTimers(); }
+        menu.pause();
         super.onPause();
     }
     @Override protected void onResume() {
@@ -843,18 +756,14 @@ public final class LauncherActivity extends Activity {
                 catch (Exception ignored) { }
             }
         }
-        if (web != null) {
-            web.resumeTimers(); web.onResume();
-            if (pageLoaded) web.evaluateJavascript("refresh()", null);
-        }
+        menu.resume();
     }
     @Override protected void onDestroy() {
         disconnectGameSession();
         worker.shutdownNow();
         updater.shutdown();
         art.shutdown();
-        web.removeJavascriptInterface("AndroidLauncher");
-        web.destroy();
+        menu.destroy();
         super.onDestroy();
     }
 }

@@ -1,0 +1,28 @@
+# Build
+/build/
+/android/stage/
+/android/app/build/
+/android/build/
+.gradle/
+.cxx/
+local.properties
+.idea/
+*.iml
+
+# Game files: never in the repo
+*.iso
+*.xex
+*.apk
+
+# Release key: never in the repo
+/signing/
+*.jks
+*.keystore
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Python
+__pycache__/

@@ -71,6 +71,8 @@ public final class GameImportService extends Service {
     static synchronized void beginMod(Context context, Uri archive) throws Exception {
         begin(context, archive, false, true);
     }
+    /** Only builds the game's library: the files are there, but this version of the app has not built it yet. */
+    static synchronized void beginBuild(Context context) throws Exception { begin(context, null, false, false); }
     private static synchronized void begin(Context context, Uri tree, boolean iso, boolean mod) throws Exception {
         if (active) throw new IOException("A game import is already running.");
         active = true;
@@ -109,7 +111,7 @@ public final class GameImportService extends Service {
         String detail = message;
         if (running && percent >= 0) {
             int totalFiles = update.optInt("total_files", -1);
-            detail = percent + "% · " + update.optInt("files") + (totalFiles >= 0 ? " / " + totalFiles : "") + " files\n" + message;
+            detail = percent + "% · " + (update.has("files") ? update.optInt("files") + (totalFiles >= 0 ? " / " + totalFiles : "") + " files\n" : "") + message;
             if (update.optLong("total_bytes", -1) >= 0) detail += "\n" + GameFileImporter.formatBytes(update.optLong("bytes"))
                     + " / " + GameFileImporter.formatBytes(update.optLong("total_bytes"));
         }
@@ -145,7 +147,7 @@ public final class GameImportService extends Service {
             return START_NOT_STICKY;
         }
         if (started) return START_NOT_STICKY;
-        if (intent == null || intent.getData() == null) { stopSelf(); return START_NOT_STICKY; }
+        if (intent == null) { stopSelf(); return START_NOT_STICKY; }
         started = true;
         Uri tree = intent.getData();
         boolean iso = intent.getBooleanExtra("iso", false);
@@ -230,17 +232,36 @@ public final class GameImportService extends Service {
                 File storage = getExternalFilesDir(null);
                 if (storage == null) throw new IOException("Device storage is unavailable.");
                 if (iso) extractIso(tree, listener, storage);
-                else new GameFileImporter(source, listener, storage).run(DocumentsContract.getTreeDocumentId(tree));
+                else if (tree != null) new GameFileImporter(source, listener, storage).run(DocumentsContract.getTreeDocumentId(tree));
+                if (!GameBuilder.ready(this)) buildGame(new File(storage, "game"));
                 finish(true, "Installed successfully. Ready to play.");
             } catch (Exception error) {
                 String message = error.getMessage();
                 if (iso && message != null && message.startsWith("No default.xex")) {
                     message = "This ISO contains no default.xex. Choose the Xbox 360 edition of The Simpsons Game.";
                 }
-                finish(false, cancelled ? cancellationMessage : "Import failed: " + message);
+                finish(false, cancelled ? cancellationMessage : String.valueOf(message));
             }
         });
         return START_NOT_STICKY;
+    }
+    private void buildGame(File game) throws Exception {
+        String message = getString(R.string.phase_building);
+        new GameBuilder(this, new GameBuilder.Progress() {
+            private int last = -1;
+            @Override public void checkCancelled() throws IOException {
+                if (cancelled || Thread.currentThread().isInterrupted()) throw new IOException(cancellationMessage);
+            }
+            @Override public void update(int percent) {
+                if (percent == last) return;
+                boolean first = last < 0;
+                last = percent; lastPhase = "building";
+                try {
+                    publish(new JSONObject().put("running", true).put("phase", "building").put("message", message)
+                            .put("percent", percent).put("log", new JSONArray().put(message)), first);
+                } catch (Exception error) { android.util.Log.w("GameImport", "Could not update build progress", error); }
+            }
+        }).build(game);
     }
     private void extractIso(Uri uri, GameFileImporter.Listener listener, File storage) throws IOException {
         File cached = new File(storage, "install-source.iso.partial");

@@ -10,12 +10,12 @@
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
-    <application android:label="The Simpsons Game Recompiled" android:theme="@style/LauncherTheme"
+    <application android:label="Donut" android:theme="@style/LauncherTheme"
         android:appCategory="game"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
-        android:allowBackup="false" android:hasFragileUserData="true" android:extractNativeLibs="false">
+        android:allowBackup="false" android:hasFragileUserData="true" android:extractNativeLibs="true">
         <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
-        <activity android:name=".LauncherActivity" android:exported="true"
+        <activity android:name=".LauncherActivity" android:exported="true" android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

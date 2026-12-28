@@ -36,7 +36,7 @@ import org.json.JSONObject;
  * Its state is the shape the shared launcher page shows for desktop updates.
  */
 final class AppUpdater {
-    static final String REPO = "YesterMester/TheSimpsonsGameRecomp";
+    static final String REPO = "RickyTr99/donut";
     private static volatile String installResult;
     private final Activity activity;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -61,8 +61,13 @@ final class AppUpdater {
     /** Looks for a newer release in the background. */
     synchronized void check() {
         if (checking || applying) return;
-        checking = true;
         checked = true;
+        // Android refuses the project's releases over a build with another key.
+        if ((activity.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            message = "This is a development build: it does not update itself.";
+            return;
+        }
+        checking = true;
         worker.execute(() -> {
             String current = installedVersion();
             try {
@@ -137,7 +142,7 @@ final class AppUpdater {
 
     private static HttpURLConnection open(String url) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setRequestProperty("User-Agent", "TheSimpsonsGameRecomp-Android");
+        connection.setRequestProperty("User-Agent", "Donut-Android");
         connection.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream");
         connection.setConnectTimeout(20000);
         connection.setReadTimeout(30000);
