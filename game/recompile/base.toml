@@ -1,0 +1,17 @@
+# Function starts the analysis misses: called through pointers, or from code it does not follow.
+[functions]
+"0x82A71810" = {}
+"0x823F52B8" = {}
+"0x828332D0" = {}
+"0x8269D52C" = {}
+"0x82782F90" = {}
+"0x82783258" = {}
+"0x82783400" = {}
+"0x82783740" = {}
+"0x82783918" = {}
+"0x82783B70" = {}
+"0x82783D18" = {}
+"0x82783F50" = {}
+"0x8296B118" = {}
+"0x82C42EB8" = {}
+"0x82C462F0" = {}

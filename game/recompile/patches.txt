@@ -1,0 +1,629 @@
+@ sub_82439C20 451
++ 36
+	if (ctx.r11.u32 != 0) {
+		HandPatchEnsureWritable16(base + ctx.r11.u32, 16384);
+	}
+@ sub_8243CD88 153
+- 25 1
+	ctx.cr6.compare<uint32_t>(ctx.r11.u32 + 4096, ctx.r10.u32, ctx.xer);
++ 33
+	if (ctx.r11.u32 != 0) {
+		HandPatchEnsureWritable16(base + ctx.r11.u32, 32);
+	}
+@ sub_82441238 348
++ 145
+	if (ctx.r11.u32 != 0) {
+		HandPatchEnsureWritable16(base + ctx.r11.u32, 48);
+	}
+	if (simpsons::native_gpu_calls::TryUnlockCoherency(ctx, base)) goto loc_824413A0;
+@ sub_8244C450 703
+- 413 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingStateHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+- 537 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+- 630 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r5.u32));
+@ sub_8244C970 788
+- 437 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingStateHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+- 595 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+- 692 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r5.u32));
+@ sub_8244CF78 588
+- 360 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingStateHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+- 421 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+- 510 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r6.u32));
+@ sub_8244D360 654
+- 366 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingStateHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+- 479 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+- 566 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r6.u32));
+@ sub_8244D7B8 660
+- 436 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingStateHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+- 495 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+- 584 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r6.u32));
+@ sub_8244DC30 854
+- 527 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingStateHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+- 679 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+- 766 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r6.u32));
+@ sub_824529C0 475
+- 416 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r10.u32));
+@ sub_82455570 2128
++ 1746
+	if (simpsons::native_gpu_calls::TryClearResolveDraw(ctx, base)) goto loc_native_824561A4;
+- 1807 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r10.u32));
++ 1812
+loc_native_824561A4:
+@ sub_82457050 285
++ 59
+	if (ctx.r4.u32 < 128) {
+		ctx.r4.u32 = 128;
+	}
++ 73
+	if (ctx.r7.u32 != 0) {
+		HandPatchEnsureWritable(base + ctx.r7.u32, 256);
+	}
+@ sub_824578C0 197
++ 119
+	if (ctx.r30.u32 != 0) {
+		HandPatchEnsureWritable(base + ctx.r30.u32, 128 * 1024);
+	}
++ 156
+	{
+	uint32_t hand_patch_current = ctx.r11.u32;
++ 159
+	if ((ctx.r11.u32 - hand_patch_current) > 65536u) {
+		ctx.r11.u32 = hand_patch_current + 65536u;
+	}
++ 163
+	}
+@ sub_82457CC8 144
++ 131
+	if (ctx.r3.u32 != 0) {
+		HandPatchEnsureWritable(base + ctx.r3.u32, 8192);
+	}
+@ sub_82458B80 393
++ 2
+	simpsons::native_gpu_calls::RecordedIteratorView native_view(base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r1.u32);
++ 75
+	ctx.r9.u64 = native_view.Header(ctx.r9.u32, ctx.r11.u32);
+@ sub_82459A70 346
++ 2
+	uint32_t native_restart_flags = 0;
++ 160
+	native_restart_flags = simpsons::native_gpu_calls::RecordedIteratorView::RestartFlags(base, ctx.r30.u32, ctx.r28.u32);
++ 220
+	if (native_restart_flags) simpsons::StoreGuestU32(base, ctx.r30.u32 + 24, native_restart_flags);
+@ sub_8245E8C8 117
++ 83
+	if (ctx.r4.u32 != 0) HandPatchEnsureWritable(base + ctx.r4.u32, 64);
++ 99
+	if (ctx.r4.u32 != 0) HandPatchEnsureWritable(base + ctx.r4.u32, 64);
+@ sub_8245F6B0 201
++ 49
+	if (simpsons::native_gpu_calls::TryShaderSetup(0, ctx, base)) goto loc_native_resource_shader;
++ 87
+loc_native_resource_shader:
+@ sub_8245F810 109
++ 63
+	if (simpsons::native_gpu_calls::TryIndirectConstants(ctx, base)) goto loc_8245F8B0;
+@ sub_8245FA00 1215
++ 231
+	if (simpsons::native_gpu_calls::TryShaderState(0, ctx, base)) goto loc_native_8245FBF4;
++ 277
+loc_native_8245FBF4:
++ 718
+	if (simpsons::native_gpu_calls::TryShaderState(1, ctx, base)) goto loc_82460220;
++ 1151
+	if (simpsons::native_gpu_calls::TryPrimaryShaderReference(ctx, base)) goto loc_82460220;
+@ sub_82463E60 376
++ 115
+	if (simpsons::native_gpu_calls::TryRetirementChunk(ctx, base)) goto loc_82464054;
+@ sub_8246AEF0 64
+- 44 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r11.u32));
+@ sub_8246AF58 564
+- 382 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r10.u32));
+@ sub_8246C750 1280
++ 289
+	if (simpsons::native_gpu_calls::TryShaderSetup(1, ctx, base)) goto loc_native_copy_vs;
++ 335
+loc_native_copy_vs:
++ 358
+	if (simpsons::native_gpu_calls::TryShaderSetup(2, ctx, base)) goto loc_native_copy_ps;
++ 382
+loc_native_copy_ps:
++ 921
+	if (simpsons::native_gpu_calls::TryCopyResolveDraw(ctx, base)) goto loc_native_8246CD94;
+- 930 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingStateHeader(base, ctx.r31.u32, ea, ctx.r9.u32));
+- 956 1
+	REX_STORE_U32(ea, simpsons::native_gpu_calls::DirectRingDrawHeader(base, ctx.r31.u32, ea, ctx.r9.u32));
++ 963
+loc_native_8246CD94:
+	ctx.cr0.compare<int32_t>(ctx.r29.s32, 0, ctx.xer);
+@ sub_825423C8 347
+- 132 1
+	{
+		PPCContext hand_patch_saved_ctx = ctx;
+		int hand_patch_jv = ppc_setjmp(ctx.r3.u32);
+		if (hand_patch_jv != 0) {
+			uint32_t hand_patch_rv = (uint32_t)hand_patch_jv;
+			ctx = hand_patch_saved_ctx;
+			ctx.r3.u64 = hand_patch_rv;
+		} else {
+			ctx.r3.s64 = 0;
+		}
+	}
+@ sub_82542690 339
+- 140 1
+	{
+		PPCContext hand_patch_saved_ctx = ctx;
+		int hand_patch_jv = ppc_setjmp(ctx.r3.u32);
+		if (hand_patch_jv != 0) {
+			uint32_t hand_patch_rv = (uint32_t)hand_patch_jv;
+			ctx = hand_patch_saved_ctx;
+			ctx.r3.u64 = hand_patch_rv;
+		} else {
+			ctx.r3.s64 = 0;
+		}
+	}
+@ sub_82611BD8 824
+- 68 1
+	{
+		PPCContext hand_patch_saved_ctx = ctx;
+		int hand_patch_jv = ppc_setjmp(ctx.r3.u32);
+		if (hand_patch_jv != 0) {
+			uint32_t hand_patch_rv = (uint32_t)hand_patch_jv;
+			ctx = hand_patch_saved_ctx;
+			ctx.r3.u64 = hand_patch_rv;
+		} else {
+			ctx.r3.s64 = 0;
+		}
+	}
+@ sub_826121A8 641
+- 64 1
+	{
+		PPCContext hand_patch_saved_ctx = ctx;
+		int hand_patch_jv = ppc_setjmp(ctx.r3.u32);
+		if (hand_patch_jv != 0) {
+			uint32_t hand_patch_rv = (uint32_t)hand_patch_jv;
+			ctx = hand_patch_saved_ctx;
+			ctx.r3.u64 = hand_patch_rv;
+		} else {
+			ctx.r3.s64 = 0;
+		}
+	}
+@ sub_82742CB0 124
+- 88 9
+	if (ctx.r3.u32 != 0) {
+	$89
+	$91
+	$93
+	$95
+	$96
+	}
+- 99 9
+	if (ctx.r3.u32 != 0) {
+	$100
+	$102
+	$104
+	$106
+	$107
+	}
+@ sub_8274AB10 97
++ 63
+	if (ctx.r11.u32 < 0x10000) goto loc_8274ABA0;
++ 72
+	if (ctx.r11.u32 < 0x10000) goto loc_8274ABA0;
+@ sub_8274F7A8 101
++ 36
+	if (ctx.r11.u32 < 0x10000) goto loc_8274F810;
+@ sub_82838108 61
+- 22 1
+- 24 1
+	if (ctx.r11.u32 == 0) {
+		ctx.r10.u64 = 0;
+		ctx.r11.u64 = 0;
+	} else {
+		ctx.r10.u64 = REX_LOAD_U32(ctx.r11.u32 + 36);
+	$24
+	}
++ 42
+	if (ctx.r30.u32 < 0x10000) {
+		uint32_t hp_real = HandPatchWaitForField49(base, ctx.r31.u32 + 8, 1000);
+		if (hp_real != 0) {
+			ctx.r30.u32 = hp_real;
+			HandPatchEnsureWritable49(base + ctx.r30.u32, 8);
+		} else {
+			ctx.r30.u32 = HandPatchGetScratchCursor49(ctx.r31.u32, base);
+			REX_STORE_U32(ctx.r31.u32 + 8, ctx.r30.u32);
+		}
+	} else {
+		HandPatchEnsureWritable49(base + ctx.r30.u32, 8);
+	}
+@ sub_828391F8 129
+- 28 1
+	ctx.r31.u64 = (ctx.r11.u32 == 0) ? 0 : REX_LOAD_U32(ctx.r30.u32 + 0);
+- 96 1
+- 98 1
+	if (ctx.r11.u32 != 0) {
+		ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 20);
+	$98
+	}
+- 104 1
+	if (ctx.r10.u32 != 0) $104
+@ sub_82839818 205
++ 18
+	if (ctx.r31.u32 == 0) {
+		ctx.r1.s64 = ctx.r1.s64 + 112;
+		ctx.r12.u64 = REX_LOAD_U32(ctx.r1.u32 + -8);
+		ctx.lr = ctx.r12.u64;
+		ctx.r30.u64 = REX_LOAD_U64(ctx.r1.u32 + -24);
+		ctx.r31.u64 = REX_LOAD_U64(ctx.r1.u32 + -16);
+		return;
+	}
+- 51 1
+	if (ctx.cr6.gt || ctx.r11.u32 == 0) goto loc_82839888;
+- 74 1
+	if (!ctx.cr6.lt || ctx.r9.u32 == 0) goto loc_828398C8;
+- 109 1
+	if (ctx.cr6.gt || ctx.r9.u32 == 0) goto loc_828398E4;
+@ sub_82839CC8 158
+- 22 1
+	ctx.r4.u64 = (ctx.r30.u32 < 0x10000) ? 0 : REX_LOAD_U32(ctx.r30.u32 + 0);
+@ sub_82839F98 147
++ 18
+	if (ctx.r11.u32 < 0x10000) {
+		uint32_t hp_real = HandPatchWaitForField49(base, ctx.r31.u32 + 8, 1000);
+		if (hp_real != 0) {
+			ctx.r11.u32 = hp_real;
+			HandPatchEnsureWritable49(base + ctx.r11.u32, 16);
+		} else {
+			ctx.r11.u32 = HandPatchGetScratchCursor49(ctx.r31.u32, base);
+		}
+	} else {
+		HandPatchEnsureWritable49(base + ctx.r11.u32, 16);
+	}
+- 30 1
+	ctx.r11.u64 = (ctx.r9.u32 < 0x10000) ? 0 : REX_LOAD_U32(ctx.r9.u32 + 20);
+@ sub_8283A0A8 100
+- 40 1
+	ctx.r11.u64 = (ctx.r11.u32 == 0) ? 0 : REX_LOAD_U32(ctx.r11.u32 + 8);
+@ sub_8283A200 205
+- 32 1
+	ctx.r10.u64 = (ctx.r11.u32 == 0) ? 0 : REX_LOAD_U32(ctx.r11.u32 + 52);
+- 59 1
+	ctx.r10.u64 = (ctx.r11.u32 == 0) ? 0 : REX_LOAD_U32(ctx.r11.u32 + 44);
+- 84 1
+	ctx.r4.u64 = (ctx.r29.u32 == 0) ? 0 : REX_LOAD_U32(ctx.r29.u32 + 60);
+- 89 1
+	ctx.r11.u64 = (ctx.r29.u32 == 0) ? 0 : REX_LOAD_U32(ctx.r29.u32 + 60);
+- 142 1
+	ctx.r9.u64 = (ctx.r11.u32 == 0) ? 0 : REX_LOAD_U32(ctx.r11.u32 + 20);
+@ sub_8283A360 118
+- 31 1
+- 33 1
+	if (ctx.r11.u32 == 0) {
+		ctx.r10.u64 = 0;
+		ctx.r11.u64 = 0;
+	} else {
+		ctx.r10.u64 = REX_LOAD_U32(ctx.r11.u32 + 8);
+	$33
+	}
+- 48 1
+	ctx.r11.u64 = (ctx.r11.u32 == 0) ? 0 : REX_LOAD_U32(ctx.r11.u32 + 8);
+- 69 1
+	ctx.r11.u64 = (ctx.r11.u32 == 0) ? 0 : REX_LOAD_U32(ctx.r11.u32 + 28);
+- 92 1
+	if (ctx.r11.u32 != 0) $92
+- 96 1
+	if (ctx.r11.u32 != 0) $96
+- 103 7
+	if (ctx.r11.u32 != 0) {
+	$103
+	$105
+	$107
+	$109
+	}
+@ sub_8283AB18 134
++ 89
+	if (ctx.r30.u32 == 0) {
+		fprintf(stderr, "[HANDPATCH-ALLOCFAIL] sub_8283AB18: alloc(ptr=0x%08x, nsize=%u) -> NULL (owner=0x%08x)\n",
+		        ctx.r3.u32, ctx.r29.u32, ctx.r31.u32);
+		fflush(stderr);
+	}
+- 112 14
+	if (ctx.r11.u32 != 0) {
+	$113
+	$115
+	$117
+	$119
+	$121
+	$123
+	$125
+	}
+@ sub_8283C0D0 166
++ 20
+	uint32_t hp_r27 = ctx.r27.u32;
+	uint32_t hp_r29 = ctx.r29.u32;
+	uint32_t hp_r31 = ctx.r31.u32;
+	uint32_t hp_r26 = 0;
++ 88
+	ctx.r27.u32 = hp_r27;
+	ctx.r29.u32 = hp_r29;
+	ctx.r31.u32 = hp_r31;
+	if (ctx.r27.u32 < 0x10000) goto loc_8283C1C8;
++ 97
+	hp_r26 = ctx.r26.u32;
++ 98
+	ctx.r26.u32 = hp_r26;
+	ctx.r27.u32 = hp_r27;
+	ctx.r29.u32 = hp_r29;
+	ctx.r31.u32 = hp_r31;
++ 143
+	ctx.r27.u32 = hp_r27;
++ 145
+	hp_r27 = ctx.r27.u32;
++ 152
+	ctx.r29.u32 = hp_r29;
+	ctx.r31.u32 = hp_r31;
+@ sub_8283E360 114
++ 3
+	if (ctx.r3.u32 < 0x10000) {
+		return;
+	}
+	{
+		const char* hp_fmt = (ctx.r4.u32 >= 0x82000000u && ctx.r4.u32 < 0x82EC0000u)
+			? reinterpret_cast<const char*>(base + ctx.r4.u32) : "<non-image fmt>";
+		auto hp_str = [&](uint32_t g) -> const char* {
+			return (g >= 0x82000000u && g < 0x82EC0000u)
+				? reinterpret_cast<const char*>(base + g) : "";
+		};
+		fprintf(stderr, "[HANDPATCH-ERRLOG] sub_8283E360 L=0x%08x fmt=\"%s\" r5=0x%08x(%s) r6=0x%08x(%s) r7=0x%08x(%s)\n",
+		        ctx.r3.u32, hp_fmt, ctx.r5.u32, hp_str(ctx.r5.u32), ctx.r6.u32, hp_str(ctx.r6.u32),
+		        ctx.r7.u32, hp_str(ctx.r7.u32));
+		auto hp_rd = [&](uint32_t g) -> uint32_t {
+			if (g < 0x10000u) return 0xDEADBEEFu;
+			return __builtin_bswap32(*(volatile uint32_t*)(base + g));
+		};
+		fprintf(stderr, "[HANDPATCH-ERRLOG]   L dump:");
+		for (uint32_t i = 0; i < 64; i += 4) fprintf(stderr, " %08x", hp_rd(ctx.r3.u32 + i));
+		fprintf(stderr, "\n");
+		for (uint32_t off : {20u, 24u}) {
+			uint32_t p = hp_rd(ctx.r3.u32 + off);
+			if (p >= 0x10000u && p != 0xDEADBEEFu) {
+				fprintf(stderr, "[HANDPATCH-ERRLOG]   L+%u -> 0x%08x:", off, p);
+				for (uint32_t i = 0; i < 32; i += 4) fprintf(stderr, " %08x", hp_rd(p + i));
+				fprintf(stderr, "\n");
+			}
+		}
+		fflush(stderr);
+	}
++ 39
+	if (ctx.r8.u32 == 0) {
+		uint32_t hp_real = HandPatchWaitForField50(base, ctx.r31.u32 + 20, 1000);
+		if (hp_real != 0) {
+			ctx.r8.u32 = hp_real;
+		} else {
+			ctx.r8.u32 = HandPatchGetResourceContainer50(ctx.r31.u32, base);
+			REX_STORE_U32(ctx.r31.u32 + 20, ctx.r8.u32);
+		}
+	}
++ 99
+	{
+		auto hp_gs = [&](uint32_t g) -> const char* {
+			if (g < 0x10000u || g == 0xFFFFFFFFu) return "<null>";
+			return reinterpret_cast<const char*>(base + g + ((g >= 0xE0000000u) ? 0x1000u : 0u));
+		};
+		fprintf(stderr, "[HANDPATCH-LUAERR] %s:%d: %s\n",
+		        hp_gs(ctx.r5.u32), ctx.r6.s32, hp_gs(ctx.r7.u32));
+		fflush(stderr);
+	}
+@ sub_8283E8D0 110
++ 3
+	if (ctx.r3.u32 < 0x10000 || ctx.r4.u32 < 0x10000) {
+		return;
+	}
++ 32
+	if (ctx.r3.u32 == 0) {
+		ctx.r3.u32 = HandPatchWaitForField50(base, ctx.r31.u32 + 20, 1000);
+		if (ctx.r3.u32 == 0) goto loc_8283E928;
+	}
+@ sub_82844350 46
+- 36 5
+	if (ctx.r11.u32 != 0) {
+	$37
+	$39
+	$40
+	}
+@ sub_82844398 73
+- 38 1
+	{
+		PPCContext hand_patch_saved_ctx = ctx;
+		int hand_patch_jv = ppc_setjmp(ctx.r3.u32);
+		if (hand_patch_jv != 0) {
+			uint32_t hand_patch_rv = (uint32_t)hand_patch_jv;
+			ctx = hand_patch_saved_ctx;
+			ctx.r3.u64 = hand_patch_rv;
+		} else {
+			ctx.r3.s64 = 0;
+		}
+	}
+@ sub_828456A8 45
++ 2
+	if (ctx.r3.u32 < 0x10000) {
+		ctx.r11.s64 = -2112487424;
+		ctx.r3.s64 = ctx.r11.s64 + -4964;
+		return;
+	}
+@ sub_82848468 217
++ 16
+	if (REX_LOAD_U32(ctx.r26.u32 + 16) == 0) {
+		if (HandPatchWaitForField50(base, ctx.r26.u32 + 16, 1000) == 0) {
+			REX_STORE_U32(ctx.r26.u32 + 16, HandPatchGetHashtableContainer50(ctx.r26.u32, base));
+		}
+	}
++ 56
+	if (ctx.r11.u32 == 0) goto loc_82848540;
+@ sub_828587F0 321
+- 122 1
+	if (ctx.r9.u32 != 0) $122
+- 128 1
+	if (ctx.r9.u32 != 0) $128
+- 160 1
+	if (ctx.r6.u32 != 0) $160
+- 166 1
+	if (ctx.r9.u32 != 0) $166
+- 290 1
+	if (ctx.r8.u32 != 0) $290
+- 296 1
+	if (ctx.r9.u32 != 0) $296
+@ sub_82867A48 287
+- 30 1
+	ctx.r4.s64 = 1;
+@ sub_82A3CD80 656
++ 3
+	if (ctx.r3.u32 != 0 && ctx.r5.u32 != 0) {
+		HandPatchEnsureWritable65(base + ctx.r3.u32, ctx.r5.u32);
+	}
+@ sub_82A41E40 150
++ 3
+	if (g_HandPatchSub82A41E40Depth >= 1 || ctx.r1.u32 < 0x10000) {
+		return;
+	}
+	struct HandPatchDepthGuard {
+		HandPatchDepthGuard() { ++g_HandPatchSub82A41E40Depth; }
+		~HandPatchDepthGuard() { --g_HandPatchSub82A41E40Depth; }
+	} hand_patch_depth_guard;
++ 10
+	uint32_t hp_r31 = ctx.r31.u32;
+	uint32_t hp_r29 = 0, hp_r30 = 0;
+- 46 3
++ 69
+	hp_r29 = ctx.r29.u32;
+	hp_r30 = ctx.r30.u32;
++ 76
+	ctx.r31.u32 = hp_r31;
+	ctx.r29.u32 = hp_r29;
+	ctx.r30.u32 = hp_r30;
++ 78
+	hp_r30 = ctx.r30.u32;
++ 101
+	ctx.r31.u32 = hp_r31;
++ 113
+	ctx.r31.u32 = hp_r31;
++ 125
+	ctx.r31.u32 = hp_r31;
++ 132
+	ctx.r31.u32 = hp_r31;
+- 141 3
+@ sub_82A43D30 181
++ 3
+	ppc_longjmp(ctx.r3.u32, ctx.r4.s32 != 0 ? ctx.r4.s32 : 1);
+@ sub_82A43E50 16
++ 2
+	ctx.r3.s64 = 0;
+	return;
+@ sub_82BC0470 412
+- 50 1
+	{
+		PPCContext hand_patch_saved_ctx = ctx;
+		int hand_patch_jv = ppc_setjmp(ctx.r3.u32);
+		if (hand_patch_jv != 0) {
+			uint32_t hand_patch_rv = (uint32_t)hand_patch_jv;
+			ctx = hand_patch_saved_ctx;
+			ctx.r3.u64 = hand_patch_rv;
+		} else {
+			ctx.r3.s64 = 0;
+		}
+	}
+@ sub_82BC07A0 303
+- 86 1
+	{
+		PPCContext hand_patch_saved_ctx = ctx;
+		int hand_patch_jv = ppc_setjmp(ctx.r3.u32);
+		if (hand_patch_jv != 0) {
+			uint32_t hand_patch_rv = (uint32_t)hand_patch_jv;
+			ctx = hand_patch_saved_ctx;
+			ctx.r3.u64 = hand_patch_rv;
+		} else {
+			ctx.r3.s64 = 0;
+		}
+	}
+@ sub_82BC1450 280
+- 61 1
+	{
+		PPCContext hand_patch_saved_ctx = ctx;
+		int hand_patch_jv = ppc_setjmp(ctx.r3.u32);
+		if (hand_patch_jv != 0) {
+			uint32_t hand_patch_rv = (uint32_t)hand_patch_jv;
+			ctx = hand_patch_saved_ctx;
+			ctx.r3.u64 = hand_patch_rv;
+		} else {
+			ctx.r3.s64 = 0;
+		}
+	}
+@ sub_82BC1648 729
+- 88 1
+	{
+		PPCContext hand_patch_saved_ctx = ctx;
+		int hand_patch_jv = ppc_setjmp(ctx.r3.u32);
+		if (hand_patch_jv != 0) {
+			uint32_t hand_patch_rv = (uint32_t)hand_patch_jv;
+			ctx = hand_patch_saved_ctx;
+			ctx.r3.u64 = hand_patch_rv;
+		} else {
+			ctx.r3.s64 = 0;
+		}
+	}
+@ sub_82BE4DF0 147
+- 41 1
+	{
+		PPCContext hand_patch_saved_ctx = ctx;
+		int hand_patch_jv = ppc_setjmp(ctx.r3.u32);
+		if (hand_patch_jv != 0) {
+			uint32_t hand_patch_rv = (uint32_t)hand_patch_jv;
+			ctx = hand_patch_saved_ctx;
+			ctx.r3.u64 = hand_patch_rv;
+		} else {
+			ctx.r3.s64 = 0;
+		}
+	}
+@ sub_82BE5388 204
+- 41 1
+	{
+		PPCContext hand_patch_saved_ctx = ctx;
+		int hand_patch_jv = ppc_setjmp(ctx.r3.u32);
+		if (hand_patch_jv != 0) {
+			uint32_t hand_patch_rv = (uint32_t)hand_patch_jv;
+			ctx = hand_patch_saved_ctx;
+			ctx.r3.u64 = hand_patch_rv;
+		} else {
+			ctx.r3.s64 = 0;
+		}
+	}
+@ sub_82CC1780 62
++ 23
+	if (ctx.r11.u32 == 0) {
+		ctx.r1.s64 = ctx.r1.s64 + 112;
+		ctx.r12.u64 = REX_LOAD_U32(ctx.r1.u32 + -8);
+		ctx.lr = ctx.r12.u64;
+		ctx.r31.u64 = REX_LOAD_U64(ctx.r1.u32 + -16);
+		return;
+	}

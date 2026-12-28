@@ -1,0 +1,4 @@
+GNU libiconv, Copyright (C) Free Software Foundation, Inc.
+Licensed under the LGPL, version 2.1 or later; distributed here under the GPL, version 3 (GPL-3.0.txt), as the LGPL
+allows. Unmodified package and build recipe: https://github.com/termux/termux-packages/tree/master/packages/libiconv
+Source: https://ftp.gnu.org/gnu/libiconv/
